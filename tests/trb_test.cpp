@@ -1555,6 +1555,37 @@ private slots:
         QVERIFY(!last.events.isEmpty() && last.events.first().text.contains("tự chia file"));
     }
 
+    // Log lưu giá trị thô; khi đọc lại (đồ thị) áp cùng hệ số quy đổi, dấu và bias như giao diện giám sát
+    void logViewerAppliesScaleAndBias()
+    {
+        QTemporaryDir dir;
+        services::LogRecorder logger(dir.path(), 0);
+        const FieldTable &t = trbmon::table();
+        QList<double> raw = QList<double>(trbmon::kNumFields, 0.0);
+        auto idx = [&](const QString &n) { for (int i = 0; i < t.size(); ++i) if (t.fields().at(i).name == n) return i; return -1; };
+        QByteArray f(trbmon::kLength, '\0');
+        auto put = [&](const QString &n, quint16 v) { const int o = t.fields().at(idx(n)).offset; f[o] = char(v >> 8); f[o + 1] = char(v & 0xFF); };
+        put(QStringLiteral("TRM1.TEMP1"), quint16(qint16(-256)));      // -2.0 °C
+        put(QStringLiteral("TEMP MCU"), 4480);                          // 35.0 °C
+        put(QStringLiteral("TRB.TEMP POWER"), 65535);                   // 130 °C
+        put(QStringLiteral("HUMIDITY POWER"), 65535);                   // 100 %
+        model::TrbState st;
+        st.raw = f;
+        st.lastSeenMs = 1'700'000'000'000;
+        logger.logTrb(0, 0, st, false);
+        logger.flush();
+        const QStringList files = QDir(dir.path()).entryList({"*.alog"}, QDir::Files, QDir::Name);
+        QVERIFY(!files.isEmpty());
+        logfile::Data d;
+        QVERIFY(logfile::load(dir.path() + "/" + files.first(), d));
+        const logfile::Series &ser = d.series.value(logfile::deviceKey(logfile::KindTrb, 0, 0));
+        QCOMPARE(ser.count(), 1);
+        QCOMPARE(logfile::fieldValue(ser, 0, t.fields().at(idx(QStringLiteral("TRM1.TEMP1")))), -2.0);
+        QCOMPARE(logfile::fieldValue(ser, 0, t.fields().at(idx(QStringLiteral("TEMP MCU")))), 35.0);
+        QVERIFY(qAbs(logfile::fieldValue(ser, 0, t.fields().at(idx(QStringLiteral("TRB.TEMP POWER")))) - 130.0) < 1e-9);
+        QVERIFY(qAbs(logfile::fieldValue(ser, 0, t.fields().at(idx(QStringLiteral("HUMIDITY POWER")))) - 100.0) < 1e-9);
+    }
+
     void logRecorderStartsAndStopsBySchedule()
     {
         QTemporaryDir dir;
