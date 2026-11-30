@@ -2,6 +2,8 @@
 
 namespace proto::trbmon {
 
+static constexpr double kTempScale = 1.0 / 128.0;   // 0.0078125
+
 QByteArray cmd() { return QByteArray::fromHex("2323"); }
 
 core::FrameSpec spec(bool checkCrc)
@@ -10,7 +12,7 @@ core::FrameSpec spec(bool checkCrc)
     return {cmd(), kLength, kCrcStart, checkCrc, QStringLiteral("TRB giám sát"), 6};
 }
 
-// Hệ số quy đổi đang là 1 (giá trị thô) như tool cũ; có công thức thì sửa scale/unit tại đây.
+// Hệ số quy đổi: chỉ nhiệt độ TRM và MCU (kTempScale); các trường khác vẫn là giá trị thô (scale 1), có công thức thì sửa scale/unit tại đây.
 static const char *const kDebugNames[kNumDebug] = {
     "MEM_ERR_1", "MEM_ERR_2", "MEM_ERR_CODE", "MEM_ERR_CNT_HI", "MEM_ERR_CNT_LO", "BEAM_DONE_CNT", "BEAM_NOT_READY_CNT",
     "BEAM_LAST_TIME", "FREQ_IDX", "TEMP_IDX_1", "TEMP_IDX_2", "MODE_AMP", "LUT_ERR_TIMEOUT_CNT", "CALIB_AMP_RETRY_FAIL_CNT",
@@ -21,6 +23,8 @@ static FieldTable build()
     FieldTable t;
     int off = 6;
     auto u16 = [&](const QString &name) { t.add(name, off, 2); off += 2; };
+    // Nhiệt độ (TEMP1..4 của từng TRM: byte 39-46, 89-96, 139-146, 189-196; TEMP MCU: byte 236-237, đếm từ 1): số có dấu 16 bit, giá trị = signed16(raw) / 128 (độ C).
+    auto temp = [&](const QString &name) { const int i = t.add(name, off, 2, kTempScale, QStringLiteral("°C")); t.setSigned(i); off += 2; };
     auto u8 = [&](const QString &name) { t.add(name, off, 1); off += 1; };
     auto u32 = [&](const QString &name) { t.add(name, off, 4); off += 4; };
 
@@ -28,7 +32,7 @@ static FieldTable build()
         const QString p = QStringLiteral("TRM%1.").arg(m);
         for (int i = 1; i <= 8; ++i) u16(p + QStringLiteral("I SEN%1").arg(i));
         for (int i = 1; i <= 8; ++i) u16(p + QStringLiteral("DET%1").arg(i));
-        for (int i = 1; i <= 4; ++i) u16(p + QStringLiteral("TEMP%1").arg(i));
+        for (int i = 1; i <= 4; ++i) temp(p + QStringLiteral("TEMP%1").arg(i));
         for (int i = 1; i <= 4; ++i) u16(p + QStringLiteral("I PA%1").arg(i));
         u16(p + QStringLiteral("I LNA"));
     }
@@ -40,7 +44,7 @@ static FieldTable build()
     u8(QStringLiteral("INIT ADAR"));
     u8(QStringLiteral("PA"));
     u8(QStringLiteral("PG"));
-    u16(QStringLiteral("TEMP MCU"));
+    temp(QStringLiteral("TEMP MCU"));
     u16(QStringLiteral("HUMIDITY POWER"));
     u8(QStringLiteral("INIT DATA"));                       // byte 240 (đếm từ 1)
     for (int i = 1; i <= kNumErr; ++i) u16(QStringLiteral("BẢN TIN LỖI %1").arg(i));   // 12 x 2 byte = 24 byte (241..264)

@@ -389,6 +389,27 @@ private slots:
         QCOMPARE(u.feed(sb), beam);                                         // Gateway bỏ 5 byte đầu
     }
 
+    // Nhiệt độ TRM (byte 39-46, 89-96, 139-146, 189-196) và MCU (236-237), đếm từ 1: signed16(raw) / 128
+    void temperatureScale()
+    {
+        const FieldTable &t = trbmon::table();
+        QByteArray f(trbmon::kLength, '\0');
+        auto put = [&](int byte1, qint16 raw) { f[byte1 - 1] = char(quint16(raw) >> 8); f[byte1] = char(quint16(raw) & 0xFF); };
+        put(39, 128);          // TRM1.TEMP1 = 1.0
+        put(45, -64);          // TRM1.TEMP4 = -0.5
+        put(89, 4480);         // TRM2.TEMP1 = 35.0
+        put(195, 3);           // TRM4.TEMP4 = 0.0234375
+        put(236, -256);        // TEMP MCU = -2.0
+        const QList<double> v = t.decode(f);
+        auto at = [&](const QString &name) { for (int i = 0; i < t.size(); ++i) if (t.fields().at(i).name == name) return v.at(i); return -9999.0; };
+        QCOMPARE(at(QStringLiteral("TRM1.TEMP1")), 1.0);
+        QCOMPARE(at(QStringLiteral("TRM1.TEMP4")), -0.5);
+        QCOMPARE(at(QStringLiteral("TRM2.TEMP1")), 35.0);
+        QCOMPARE(at(QStringLiteral("TRM4.TEMP4")), 3 * 0.0078125);
+        QCOMPARE(at(QStringLiteral("TEMP MCU")), -2.0);
+        QCOMPARE(at(QStringLiteral("TRM1.I SEN1")), 0.0);                 // trường khác vẫn là giá trị thô
+    }
+
     // ---------- Beam Ethernet ----------
     void beamEthFrame()
     {
