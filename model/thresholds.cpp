@@ -12,10 +12,36 @@ Limit Thresholds::get(int mb, int trb, int field) const
         const auto dev = m_limits.constFind(k);
         if (dev == m_limits.cend()) continue;
         const auto it = dev->constFind(field);
+        if (it != dev->cend() && it->isSet()) return toValue(*it, field);
+    }
+    return {};
+}
+
+Limit Thresholds::getRaw(int mb, int trb, int field) const
+{
+    for (int k : {key(mb, trb), kDefault}) {
+        const auto dev = m_limits.constFind(k);
+        if (dev == m_limits.cend()) continue;
+        const auto it = dev->constFind(field);
         if (it != dev->cend() && it->isSet()) return *it;
     }
     return {};
 }
+
+// Ngưỡng lưu (và nằm trong file JSON) là số thô như trong cấu hình; chỉ trường có hệ số quy đổi mới đổi sang giá trị hiển thị.
+// Số thô 0 = tắt phía đó nên giữ nguyên 0.
+double Thresholds::convert(int field, double raw) const
+{
+    const proto::Field &f = m_table->fields().at(field);
+    if (raw == 0 || (f.scale == 1.0 && f.bias == 0.0)) return raw;
+    if (f.isSigned) {
+        const double half = double(1ull << (8 * f.size - 1));
+        if (raw >= half) raw -= 2 * half;
+    }
+    return raw * f.scale + f.bias;
+}
+
+Limit Thresholds::toValue(Limit raw, int field) const { return {convert(field, raw.min), convert(field, raw.max)}; }
 
 bool Thresholds::load(const QString &path, QString *error)
 {

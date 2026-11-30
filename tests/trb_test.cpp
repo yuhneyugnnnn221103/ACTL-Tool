@@ -391,19 +391,34 @@ private slots:
         QCOMPARE(u.feed(sb), beam);                                         // Gateway bỏ 5 byte đầu
     }
 
-    // Ngưỡng trong cấu hình là số thô, được quy đổi cùng công thức với số liệu giám sát; 0 = tắt phía đó
-    void thresholdConvertedLikeMonitorValue()
+    // Ngưỡng lưu số thô (như cấu hình, file JSON); get() quy đổi cùng công thức với giá trị giám sát; 0 = tắt phía đó
+    void thresholdStoredRawConvertedOnGet()
     {
+        model::Thresholds th(&trbmon::table());
         const int trm = trbmon::kIdxTrm0 + 16;                                   // TRM1.TEMP1
-        QCOMPARE(trbcfg::thresholdToMonitor(trm, 4480), 35.0);                   // 4480 / 128
-        QCOMPARE(trbcfg::thresholdToMonitor(trm, 0xFF80), -1.0);                 // signed16(0xFF80) = -128
-        QCOMPARE(trbcfg::thresholdToMonitor(trm, 0), 0.0);                       // tắt
-        QCOMPARE(trbcfg::thresholdToMonitor(trbmon::kIdxMcuTemp, 6400), 50.0);
-        QVERIFY(qAbs(trbcfg::thresholdToMonitor(trbmon::kIdxTrbTemp, 65535) - 130.0) < 1e-9);   // SHT31
-        QCOMPARE(trbcfg::thresholdToMonitor(trbmon::kIdxTrbV, 1234), 1234.0);    // trường khác giữ nguyên
-        const model::Limit lim{0.0, 35.0};
-        QVERIFY(lim.violatedBy(36.0));
-        QVERIFY(!lim.violatedBy(35.0));
+        th.set(0, 0, trm, {0xFF80, 4480});                                       // min = signed16 -128, max = 4480
+        QCOMPARE(th.getRaw(0, 0, trm).max, 4480.0);
+        QCOMPARE(th.get(0, 0, trm).min, -1.0);
+        QCOMPARE(th.get(0, 0, trm).max, 35.0);
+        th.set(0, 0, trbmon::kIdxMcuTemp, {0, 6400});
+        QCOMPARE(th.get(0, 0, trbmon::kIdxMcuTemp).min, 0.0);                    // tắt giữ nguyên 0
+        QCOMPARE(th.get(0, 0, trbmon::kIdxMcuTemp).max, 50.0);
+        th.set(0, 0, trbmon::kIdxTrbTemp, {0, 65535});
+        QVERIFY(qAbs(th.get(0, 0, trbmon::kIdxTrbTemp).max - 130.0) < 1e-9);     // SHT31
+        th.set(0, 0, trbmon::kIdxTrbV, {10, 1234});
+        QCOMPARE(th.get(0, 0, trbmon::kIdxTrbV).max, 1234.0);                    // trường không có hệ số giữ nguyên
+        const model::Limit lim = th.get(0, 0, trbmon::kIdxMcuTemp);
+        QVERIFY(lim.violatedBy(51.0));
+        QVERIFY(!lim.violatedBy(50.0));
+        // file JSON lưu số thô
+        QTemporaryDir dir;
+        QVERIFY(th.save(dir.path() + "/t.json"));
+        QFile f(dir.path() + "/t.json");
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY2(f.readAll().contains("4480"), "file phải chứa số thô 4480");
+        model::Thresholds back(&trbmon::table());
+        QVERIFY(back.load(dir.path() + "/t.json"));
+        QCOMPARE(back.get(0, 0, trm).max, 35.0);
     }
 
     // Nhiệt độ TRM (byte 39-46, 89-96, 139-146, 189-196) và MCU (236-237), đếm từ 1: signed16(raw) / 128
@@ -1240,7 +1255,7 @@ private slots:
         model::Thresholds b(&trbmon::table());
         QString err;
         QVERIFY2(b.load(path, &err), qPrintable(err));
-        QCOMPARE(b.get(5, 5, trbmon::kIdxMcuTemp).max, 99.0);
+        QCOMPARE(b.getRaw(5, 5, trbmon::kIdxMcuTemp).max, 99.0);
         QCOMPARE(b.get(19, 7, trbmon::kIdxTrbI).min, 11.0);
         QVERIFY(!b.get(19, 6, trbmon::kIdxTrbI).isSet());
 
