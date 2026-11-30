@@ -154,7 +154,7 @@ void TrbConfig::absorb(const QList<double> &got)
     m_cache.insert(key(mb, trb), got);
     if (m_thresholds)
         for (const trbcfg::ThresholdMap &m : trbcfg::thresholdMap())
-            m_thresholds->set(mb, trb, m.monitorField, {got.at(m.cfgMin), got.at(m.cfgMax)});
+            m_thresholds->set(mb, trb, m.monitorField, {trbcfg::thresholdToMonitor(m.monitorField, got.at(m.cfgMin)), trbcfg::thresholdToMonitor(m.monitorField, got.at(m.cfgMax))});
     emit configRead(mb, trb);
 }
 

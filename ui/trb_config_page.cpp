@@ -12,6 +12,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QToolButton>
 #include <QTableWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -123,6 +124,23 @@ QWidget *TrbConfigPage::buildContent()
     m_title = new QLabel;
     single->addWidget(m_title);
     single->addWidget(m_group);
+    auto *info = new QToolButton;
+    info->setText(QStringLiteral("ⓘ"));
+    info->setAutoRaise(true);
+    info->setCursor(Qt::PointingHandCursor);
+    info->setToolTip(QStringLiteral("Công thức quy đổi ngưỡng cảm biến"));
+    connect(info, &QToolButton::clicked, this, [this] {
+        QMessageBox::information(this, QStringLiteral("Quy đổi ngưỡng cảm biến"), QStringLiteral(
+            "Cấu hình nhập và hiển thị giá trị thô (raw). Khi so ngưỡng với số liệu giám sát, phần mềm tự quy đổi ngưỡng bằng cùng công thức với số liệu:\n\n"
+            "• Nhiệt độ TRM (TEMP_TRB_MAX/MIN, áp cho TEMP1..4 của TRM1..4) và nhiệt độ MCU (TEMP_MCU_MAX/MIN):\n"
+            "    °C = signed16(raw) × 0,0078125  (= raw / 128)\n\n"
+            "• Nhiệt độ power TRB (TEMP_POWER_MAX/MIN), cảm biến SHT31:\n"
+            "    °C = -45 + 175 × raw / 65535\n\n"
+            "• Độ ẩm power TRB (chỉ hiển thị, không có ngưỡng), cảm biến SHT31:\n"
+            "    % = 100 × raw / 65535\n\n"
+            "Ngưỡng có giá trị thô 0 nghĩa là tắt phía đó, không so. Các trường khác (dòng, áp) so trực tiếp theo giá trị thô."));
+    });
+    single->addWidget(info);
     single->addStretch(1);
     single->addWidget(button(QStringLiteral("Đọc"), [this] {
         if (!ready()) return;

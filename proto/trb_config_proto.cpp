@@ -124,6 +124,17 @@ void fromJson(const QJsonObject &json, QList<double> &values)
     }
 }
 
+double thresholdToMonitor(int monitorField, double raw)
+{
+    if (raw == 0) return 0;
+    const Field &f = trbmon::table().fields().at(monitorField);
+    if (f.isSigned) {
+        const double half = double(1ull << (8 * f.size - 1));
+        if (raw >= half) raw -= 2 * half;
+    }
+    return raw * f.scale + f.bias;
+}
+
 const QList<ThresholdMap> &thresholdMap()
 {
     static const QList<ThresholdMap> map = [] {

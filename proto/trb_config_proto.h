@@ -26,5 +26,8 @@ void fromJson(const QJsonObject &json, QList<double> &values); // trường thi�
 // Ngưỡng trong cấu hình -> trường giám sát tương ứng (chỉ số trong trbmon::table()).
 struct ThresholdMap { int monitorField, cfgMax, cfgMin; };
 const QList<ThresholdMap> &thresholdMap();
+// Ngưỡng trong cấu hình là số thô (raw); giá trị giám sát đã quy đổi (nhiệt độ, SHT31) nên ngưỡng phải quy đổi cùng công thức của trường giám sát
+// (bù 2 nếu trường có dấu, rồi nhân hệ số và cộng bias). Giá trị thô 0 = tắt phía đó, giữ nguyên 0.
+double thresholdToMonitor(int monitorField, double raw);
 
 } // namespace proto::trbcfg

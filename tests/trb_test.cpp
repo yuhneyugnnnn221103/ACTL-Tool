@@ -391,6 +391,21 @@ private slots:
         QCOMPARE(u.feed(sb), beam);                                         // Gateway bỏ 5 byte đầu
     }
 
+    // Ngưỡng trong cấu hình là số thô, được quy đổi cùng công thức với số liệu giám sát; 0 = tắt phía đó
+    void thresholdConvertedLikeMonitorValue()
+    {
+        const int trm = trbmon::kIdxTrm0 + 16;                                   // TRM1.TEMP1
+        QCOMPARE(trbcfg::thresholdToMonitor(trm, 4480), 35.0);                   // 4480 / 128
+        QCOMPARE(trbcfg::thresholdToMonitor(trm, 0xFF80), -1.0);                 // signed16(0xFF80) = -128
+        QCOMPARE(trbcfg::thresholdToMonitor(trm, 0), 0.0);                       // tắt
+        QCOMPARE(trbcfg::thresholdToMonitor(trbmon::kIdxMcuTemp, 6400), 50.0);
+        QVERIFY(qAbs(trbcfg::thresholdToMonitor(trbmon::kIdxTrbTemp, 65535) - 130.0) < 1e-9);   // SHT31
+        QCOMPARE(trbcfg::thresholdToMonitor(trbmon::kIdxTrbV, 1234), 1234.0);    // trường khác giữ nguyên
+        const model::Limit lim{0.0, 35.0};
+        QVERIFY(lim.violatedBy(36.0));
+        QVERIFY(!lim.violatedBy(35.0));
+    }
+
     // Nhiệt độ TRM (byte 39-46, 89-96, 139-146, 189-196) và MCU (236-237), đếm từ 1: signed16(raw) / 128
     void temperatureScale()
     {
