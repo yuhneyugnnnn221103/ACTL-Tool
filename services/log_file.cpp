@@ -258,9 +258,9 @@ double fieldValue(const Series &s, int i, const proto::Field &f)
     if (f.isSigned) {
         const int bits = 8 * f.size;
         const qint64 v = (bits < 32 && (raw >> (bits - 1) & 1)) ? qint64(raw) - (qint64(1) << bits) : (bits == 32 ? qint64(qint32(raw)) : qint64(raw));
-        return double(v) * f.scale;
+        return double(v) * f.scale + f.bias;
     }
-    return raw * f.scale;
+    return raw * f.scale + f.bias;
 }
 
 // ---------------------------------------------------------------- tên file

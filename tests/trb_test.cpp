@@ -229,7 +229,9 @@ private slots:
         const QByteArray f = monitorFrame(3, 5, v);
         QCOMPARE(quint8(f.at(206)), quint8(0x12));
         QCOMPARE(quint8(f.at(207)), quint8(0x34));
-        QCOMPARE(trbmon::table().decode(f), v);
+        const QList<double> d = trbmon::table().decode(f);
+        QCOMPARE(d.size(), v.size());
+        for (int i = 0; i < v.size(); ++i) QVERIFY2(qAbs(d.at(i) - v.at(i)) < 0.002, qPrintable(QStringLiteral("trường %1").arg(i)));   // SHT31 và nhiệt độ có lượng tử hóa
     }
 
     void tripCodeNames()
@@ -407,6 +409,13 @@ private slots:
         QCOMPARE(at(QStringLiteral("TRM2.TEMP1")), 35.0);
         QCOMPARE(at(QStringLiteral("TRM4.TEMP4")), 3 * 0.0078125);
         QCOMPARE(at(QStringLiteral("TEMP MCU")), -2.0);
+        // SHT31: nhiệt độ power = -45 + 175 * raw / 65535, độ ẩm = 100 * raw / 65535 (không dấu)
+        for (int i = 0; i < t.size(); ++i) if (t.fields().at(i).name == QStringLiteral("TRB.TEMP POWER")) { f[t.fields().at(i).offset] = char(0xFF); f[t.fields().at(i).offset + 1] = char(0xFF); }
+        for (int i = 0; i < t.size(); ++i) if (t.fields().at(i).name == QStringLiteral("HUMIDITY POWER")) { f[t.fields().at(i).offset] = char(0x80); f[t.fields().at(i).offset + 1] = char(0x00); }
+        const QList<double> v2 = t.decode(f);
+        auto at2 = [&](const QString &name) { for (int i = 0; i < t.size(); ++i) if (t.fields().at(i).name == name) return v2.at(i); return -9999.0; };
+        QVERIFY(qAbs(at2(QStringLiteral("TRB.TEMP POWER")) - 130.0) < 1e-9);           // raw 65535 -> -45 + 175
+        QVERIFY(qAbs(at2(QStringLiteral("HUMIDITY POWER")) - 100.0 * 32768 / 65535) < 1e-9);
         QCOMPARE(at(QStringLiteral("TRM1.I SEN1")), 0.0);                 // trường khác vẫn là giá trị thô
     }
 

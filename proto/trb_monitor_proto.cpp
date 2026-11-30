@@ -3,6 +3,8 @@
 namespace proto::trbmon {
 
 static constexpr double kTempScale = 1.0 / 128.0;   // 0.0078125
+// SHT31 (nhiệt độ và độ ẩm của khối nguồn, số không dấu 16 bit): T = -45 + 175 * raw / 65535 (°C), RH = 100 * raw / 65535 (%).
+static constexpr double kShtTempScale = 175.0 / 65535.0, kShtTempBias = -45.0, kShtHumScale = 100.0 / 65535.0;
 
 QByteArray cmd() { return QByteArray::fromHex("2323"); }
 
@@ -38,14 +40,14 @@ static FieldTable build()
     }
     u16(QStringLiteral("TRB.V"));
     u16(QStringLiteral("TRB.I"));
-    u16(QStringLiteral("TRB.TEMP POWER"));
+    { const int i = t.add(QStringLiteral("TRB.TEMP POWER"), off, 2, kShtTempScale, QStringLiteral("°C")); t.setBias(i, kShtTempBias); off += 2; }
     for (int i = 1; i <= kNumTrip; ++i) u8(QStringLiteral("TRIP%1").arg(i));
     for (int m = 1; m <= kNumTrm; ++m) u8(QStringLiteral("STATE TRM%1").arg(m));
     u8(QStringLiteral("INIT ADAR"));
     u8(QStringLiteral("PA"));
     u8(QStringLiteral("PG"));
     temp(QStringLiteral("TEMP MCU"));
-    u16(QStringLiteral("HUMIDITY POWER"));
+    t.add(QStringLiteral("HUMIDITY POWER"), off, 2, kShtHumScale, QStringLiteral("%")); off += 2;
     u8(QStringLiteral("INIT DATA"));                       // byte 240 (đếm từ 1)
     for (int i = 1; i <= kNumErr; ++i) u16(QStringLiteral("BẢN TIN LỖI %1").arg(i));   // 12 x 2 byte = 24 byte (241..264)
     u32(QStringLiteral("PERIOD TXEN"));                    // byte 265-268

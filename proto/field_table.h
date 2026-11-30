@@ -12,12 +12,13 @@ struct Field {
     QString name;
     int offset = 0;
     int size = 1;          // 1..4 byte, big-endian; không dấu trừ khi isSigned
-    double scale = 1.0;    // giá trị = raw * scale
+    double scale = 1.0;    // giá trị = raw * scale + bias
     QString unit;
     QString group;         // nhóm hiển thị (dùng cho bản tin cấu hình)
     bool hex = false;      // hiển thị/nhập dạng hex (thanh ghi)
     QString note;          // mô tả chức năng, hiện làm tooltip
     bool isSigned = false; // số có dấu (bù 2 theo độ rộng trường)
+    double bias = 0.0;     // cộng thêm sau khi nhân hệ số (ví dụ SHT31: -45 + 175 * raw / 65535)
 };
 
 class FieldTable {
@@ -28,6 +29,7 @@ public:
     void setHex(int index) { m_fields[index].hex = true; }
     void setNote(int index, const QString &note) { m_fields[index].note = note; }
     void setSigned(int index) { m_fields[index].isSigned = true; }
+    void setBias(int index, double bias) { m_fields[index].bias = bias; }
     const QList<Field> &fields() const { return m_fields; }
     int size() const { return m_fields.size(); }
 

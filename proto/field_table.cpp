@@ -28,9 +28,9 @@ QList<double> FieldTable::decode(const QByteArray &frame) const
         if (f.isSigned) {                                   // mở rộng dấu từ bit cao nhất của trường
             const int bits = 8 * f.size;
             const qint64 v = (bits < 32 && (raw >> (bits - 1) & 1)) ? qint64(raw) - (qint64(1) << bits) : (bits == 32 ? qint64(qint32(raw)) : qint64(raw));
-            out.append(double(v) * f.scale);
+            out.append(double(v) * f.scale + f.bias);
         } else {
-            out.append(raw * f.scale);
+            out.append(raw * f.scale + f.bias);
         }
     }
     return out;
@@ -40,7 +40,7 @@ void FieldTable::encode(const QList<double> &values, QByteArray &frame) const
 {
     for (int k = 0; k < m_fields.size() && k < values.size(); ++k) {
         const Field &f = m_fields.at(k);
-        quint32 raw = quint32(std::llround(values.at(k) / f.scale));
+        quint32 raw = quint32(std::llround((values.at(k) - f.bias) / f.scale));
         for (int i = f.size - 1; i >= 0; --i, raw >>= 8)
             frame[f.offset + i] = char(raw & 0xFF);
     }
