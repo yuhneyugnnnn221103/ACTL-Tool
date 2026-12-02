@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Giả lập Gateway/TRB/PSU để thử ACTL Tool mà không cần phần cứng.
+"""Giả lập Gateway/TRB/PSU để thử RDPU Sim mà không cần phần cứng.
 
 Các lệnh (python3 tools/mock_gateway.py <lệnh> -h để xem tùy chọn):
 
@@ -8,7 +8,7 @@ Các lệnh (python3 tools/mock_gateway.py <lệnh> -h để xem tùy chọn):
                TRB (2323) và PSU (81) theo kịch bản. Trên cùng kết nối đó trả lời lệnh đọc cấu hình TRB (A3A3) và PSU (03 03),
                nhớ cấu hình đã ghi (A1A1, 04 04), in ra lệnh điều khiển / beam / Calib mà app gửi xuống (--drop, --corrupt, --delay
                để thử khi mất gói hoặc ghi sai).
-  hex          Ghi file hex để app phát lại: đặt monitor/replayFile=<file> trong actl_tool.ini.
+  hex          Ghi file hex để app phát lại: đặt monitor/replayFile=<file> trong rdpu_sim.ini.
   thresholds   Ghi thresholds.json và psu_thresholds.json mẫu để kịch bản "warning" có giá trị vượt ngưỡng.
   selftest     Tự kiểm tra bộ dựng bản tin và cổng giả, không cần app.
 
@@ -456,7 +456,7 @@ def cmd_hex(args):
                 data = item[0] if isinstance(item, tuple) else item
                 fh.write(" ".join(f"{b:02X}" for b in data) + "\n")
                 lines += 1
-    print(f"đã ghi {lines} dòng vào {args.out}. Đặt [monitor] replayFile={os.path.abspath(args.out)} trong actl_tool.ini.")
+    print(f"đã ghi {lines} dòng vào {args.out}. Đặt [monitor] replayFile={os.path.abspath(args.out)} trong rdpu_sim.ini.")
 
 
 def cmd_thresholds(args):
@@ -476,7 +476,7 @@ def cmd_thresholds(args):
         with open(path, "w") as fh:
             json.dump(doc, fh, indent=2)
         print("đã ghi", path)
-    print("Đặt hai file này cạnh file chạy của app (hoặc đổi alarm/thresholdsFile, alarm/psuThresholdsFile trong actl_tool.ini).")
+    print("Đặt hai file này cạnh file chạy của app (hoặc đổi alarm/thresholdsFile, alarm/psuThresholdsFile trong rdpu_sim.ini).")
 
 
 # ----------------------------------------------------------------------------- RS485 giả (pty)

@@ -1,8 +1,8 @@
-#include "beam_eth_proto.h"
+#include "beam_proto.h"
 #include "../core/frame.h"
 #include <QtMath>
 
-namespace proto::beameth {
+namespace proto::beam {
 
 quint8 modeByte(int index)
 {
@@ -50,4 +50,4 @@ QByteArray buildFrame(const Params &p)
     return all;
 }
 
-} // namespace proto::beameth
+} // namespace proto::beam

@@ -4,24 +4,15 @@
 #include "../core/link.h"
 #include "../model/device_store.h"
 #include "../model/thresholds.h"
-#include "../proto/trb_calib_proto.h"
-#include "../proto/trb_config_proto.h"
 #include "../proto/trb_control_proto.h"
-#include "../proto/beam_eth_proto.h"
+#include "../proto/beam_proto.h"
 #include "../proto/trb_monitor_proto.h"
 #include "../services/alarm_engine.h"
-#include "../sim/sim_world.h"
 #include "../services/log_recorder.h"
-#include "../services/direct_poller.h"
-#include "../proto/direct_query_proto.h"
-#include "../services/trb_calib.h"
-#include "../services/trb_config.h"
 #include "../services/trb_control.h"
 #include "../services/trb_monitor.h"
-#include "../proto/psu_config_proto.h"
 #include "../proto/psu_control_proto.h"
 #include "../proto/psu_monitor_proto.h"
-#include "../proto/stm_ota_proto.h"
 #include "../ui/log_filter.h"
 #include "test_support.h"
 #include <QSignalSpy>
@@ -45,44 +36,7 @@ QByteArray monitorFrame(int mb, int trb, const QList<double> &values)
     return f;
 }
 
-QByteArray configReply(int mb, int trb, const QList<double> &values)
-{
-    QByteArray f(trbcfg::kLength, 0);
-    f[2] = f[3] = char(0xA4);
-    f[trbcfg::kOffMb] = char(mb);
-    f[trbcfg::kOffTrb] = char(trb);
-    trbcfg::table().encode(values, f);
-    core::seal(f, 4);
-    return f;
-}
-
 QList<double> zeros(int n) { return QList<double>(n, 0.0); }
-
-// TRB giả lập trên RS485: nhớ cấu hình đã ghi, trả lời lệnh đọc.
-struct FakeTrb {
-    QHash<int, QList<double>> config;     // khóa mb << 8 | trb
-    int corruptField = -1;                // >= 0: lưu sai trường này để thử đọc lại không khớp
-    int writes = 0;
-    bool replyToWrite = false;            // true: ghi xong phản hồi A4 như TRB thật (bản đang lưu)
-
-    static int key(int mb, int trb) { return mb << 8 | trb; }
-
-    void attach(FakeTransport *t)
-    {
-        t->onWrite = [this, t](const QByteArray &raw) {
-            const QByteArray &d = raw;
-            const int mb = quint8(d.at(4)), trb = quint8(d.at(5));
-            if (quint8(d.at(2)) == 0xA1) {
-                ++writes;
-                config[key(mb, trb)] = trbcfg::table().decode(d);
-                if (corruptField >= 0) config[key(mb, trb)][corruptField] += 1;
-                if (replyToWrite) t->injectLater(configReply(mb, trb, config.value(key(mb, trb))));
-            } else if (quint8(d.at(2)) == 0xA3 && config.contains(key(mb, trb))) {
-                t->injectLater(configReply(mb, trb, config.value(key(mb, trb))));
-            }
-        };
-    }
-};
 
 struct Rig {
     core::FrameRegistry registry;
@@ -156,70 +110,6 @@ private slots:
         QCOMPARE(t.size(), trbmon::kNumFields);
     }
 
-    void configTableLayout()
-    {
-        const FieldTable &t = trbcfg::table();
-        int end = 6;
-        for (const Field &f : t.fields()) { QCOMPARE(f.offset, end); end += f.size; }
-        QCOMPARE(end, trbcfg::kLength - 4 - 27);
-        QCOMPARE(t.fields().at(t.indexOf("CAL", "dy")).offset, 6);
-        QCOMPARE(t.fields().at(t.indexOf("ADAR 1", "CONFIG_RESET")).offset, 6 + 9);
-        QCOMPARE(t.fields().at(t.indexOf("ADAR 2", "CONFIG_RESET")).offset, 6 + 9 + 25);
-        QCOMPARE(t.fields().at(t.indexOf("LUT", "TEMP_MAX_LUT")).offset, 6 + 9 + 8 * 25);
-        QCOMPARE(t.fields().at(t.indexOf("TRM 1", "I_SEN_1_MAX")).offset, 6 + 9 + 8 * 25 + 28);
-        QCOMPARE(t.fields().at(t.indexOf("TRM 2", "I_SEN_1_MAX")).offset, 6 + 9 + 8 * 25 + 28 + 48);
-        QCOMPARE(t.fields().at(t.indexOf("GENERAL", "TEMP_TRB_MAX")).offset, 6 + 9 + 8 * 25 + 28 + 4 * 48);
-        // DEBUG đã gộp vào GENERAL; PULSE_TR_MIN, PERIOD_TR_MIN, PERIOD_TR_MAX nối ngay sau PERIOD_TR_DEBUG
-        QCOMPARE(t.indexOf("DEBUG", "PERIOD_TR_DEBUG"), -1);
-        const int dbg = t.indexOf("GENERAL", "PERIOD_TR_DEBUG");
-        QCOMPARE(t.fields().at(dbg).size, 4);
-        QCOMPARE(t.indexOf("GENERAL", "PULSE_TR_DEBUG") + 1, dbg);
-        QCOMPARE(t.indexOf("GENERAL", "PULSE_TR_MIN"), dbg + 1);
-        QCOMPARE(t.fields().at(dbg + 1).size, 2);
-        QCOMPARE(t.indexOf("GENERAL", "PERIOD_TR_MIN"), dbg + 2);
-        QCOMPARE(t.fields().at(dbg + 2).size, 4);
-        QCOMPARE(t.indexOf("GENERAL", "PERIOD_TR_MAX"), dbg + 3);
-        QCOMPARE(t.fields().at(dbg + 3).size, 4);
-        QCOMPARE(t.fields().at(dbg + 3).offset + 4, trbcfg::kLength - 4 - 27);   // GENERAL kết thúc, còn 27 byte dự phòng
-        QCOMPARE(trbcfg::kLength, 520);
-    }
-
-    void configJsonOldDebugGroupStillLoads()
-    {
-        QJsonObject old;
-        old.insert("DEBUG", QJsonObject{{"PULSE_TR_DEBUG", 7}, {"PERIOD_TR_DEBUG", 900000}});
-        QList<double> v = zeros(trbcfg::table().size());
-        trbcfg::fromJson(old, v);
-        QCOMPARE(v.at(trbcfg::table().indexOf("GENERAL", "PULSE_TR_DEBUG")), 7.0);
-        QCOMPARE(v.at(trbcfg::table().indexOf("GENERAL", "PERIOD_TR_DEBUG")), 900000.0);
-    }
-
-    void thresholdMapPointsAtRealFields()
-    {
-        const auto &map = trbcfg::thresholdMap();
-        QCOMPARE(map.size(), 4 * (8 + 4 + 4) + 4);   // 4 TRM x (I_SEN + I_SEN_PA + TEMP) + V, I, nhiệt power, nhiệt MCU
-        QSet<int> seen;
-        for (const auto &m : map) {
-            QVERIFY(m.monitorField >= 0 && m.monitorField < trbmon::kNumFields);
-            QVERIFY(!seen.contains(m.monitorField));
-            seen.insert(m.monitorField);
-            QVERIFY(trbcfg::table().fields().at(m.cfgMax).name.endsWith("_MAX"));
-            QVERIFY(trbcfg::table().fields().at(m.cfgMin).name.endsWith("_MIN"));
-        }
-        QVERIFY(seen.contains(trbmon::kIdxTrbV) && seen.contains(trbmon::kIdxMcuTemp));
-        QVERIFY(!seen.contains(trbmon::kIdxTrip0));
-        // TEMP_TRB dùng chung cho nhiệt độ TRM1..4 (TEMP1..4 của mỗi TRM).
-        const int tMax = trbcfg::table().indexOf("GENERAL", "TEMP_TRB_MAX"), tMin = trbcfg::table().indexOf("GENERAL", "TEMP_TRB_MIN");
-        int shared = 0;
-        for (const auto &m : map) {
-            if (m.cfgMax != tMax) continue;
-            QCOMPARE(m.cfgMin, tMin);
-            QVERIFY(trbmon::table().fields().at(m.monitorField).name.contains("TEMP"));
-            ++shared;
-        }
-        QCOMPARE(shared, 16);
-    }
-
     void encodeDecodeRoundTripIsBigEndian()
     {
         QList<double> v = zeros(trbmon::kNumFields);
@@ -281,83 +171,6 @@ private slots:
         QCOMPARE(names.size(), 14);
     }
 
-    // ---------- Bản tin Calib ----------
-    void calibFrameLayoutAndFile()
-    {
-        namespace cb = proto::calib;
-        cb::Data d;
-        d.rxEn = 0x80000001u | (1u << 9);        // kênh 0, 9, 31
-        d.txEn = 1u << 24;                       // kênh 24
-        d.phaseTx[0] = 11; d.phaseRx[0] = 12; d.ampTx[0] = 13; d.ampRx[0] = 14;
-        d.phaseTx[1] = 21; d.phaseRx[1] = 22; d.ampTx[1] = 23; d.ampRx[1] = 24;
-        d.phaseTx[31] = 201; d.phaseRx[31] = 202; d.ampTx[31] = 203; d.ampRx[31] = 255;
-        const QByteArray f = cb::buildFrame(2, 5, d);
-        QCOMPARE(f.size(), 150);
-        QCOMPARE(f.left(6).toHex(), QByteArray("abcd18180205"));              // AB CD 18 18 MB TRB
-        QCOMPARE(f.right(2).toHex(), QByteArray("e1e2"));
-        QVERIFY(crcOk(f, 4));                                                  // CRC phủ từ byte MB (byte 5)
-        // RX_CHN_EN byte 7..10 (byte 7 = kênh 24-31, byte 10 = kênh 0-7): kênh 31 -> byte 7 bit 7; kênh 9 -> byte 9 bit 1; kênh 0 -> byte 10 bit 0
-        QCOMPARE(f.mid(6, 4).toHex(), QByteArray("80000201"));
-        QCOMPARE(f.mid(10, 4).toHex(), QByteArray("01000000"));                // TX: kênh 24 -> byte 11 bit 0
-        QCOMPARE(f.mid(14, 4).toHex(), QByteArray("0b0c0d0e"));                // kênh 0: byte 15..18 = phase TX, phase RX, amp TX, amp RX
-        QCOMPARE(f.mid(18, 4).toHex(), QByteArray("15161718"));                // kênh 1 từ byte 19
-        QCOMPARE(f.mid(138, 4).toHex(), QByteArray("c9cacbff"));               // kênh 31 từ byte 139 tới 142
-        QCOMPARE(f.mid(142, 4), QByteArray(4, '\0'));                          // dự phòng 143-146
-
-        cb::Data back;
-        QVERIFY(cb::parseFrame(f, back));
-        QCOMPARE(back.rxEn, d.rxEn);
-        QCOMPARE(back.txEn, d.txEn);
-        QCOMPARE(int(back.ampRx[31]), 255);
-        QCOMPARE(cb::buildFrame(2, 5, back), f);
-
-        cb::Data fromFile;                                                     // xuất rồi nhập lại file JSON giữ nguyên mọi giá trị
-        QVERIFY(cb::fromJson(cb::toJson(d), fromFile).isEmpty());
-        QCOMPARE(cb::buildFrame(2, 5, fromFile), f);
-        // file hỏng bị từ chối và không ghi đè dữ liệu
-        QJsonObject bad = cb::toJson(d);
-        QJsonArray ch = bad.value("channels").toArray();
-        QJsonObject c0 = ch.at(0).toObject();
-        c0["amp_rx"] = 256;
-        ch[0] = c0;
-        bad["channels"] = ch;
-        cb::Data keep = d;
-        QVERIFY(cb::fromJson(bad, keep).contains("amp_rx"));
-        QCOMPARE(keep.rxEn, d.rxEn);
-        QJsonObject badCh = cb::toJson(d);
-        badCh["rx_enabled"] = QJsonArray{40};
-        QVERIFY(!cb::fromJson(badCh, keep).isEmpty());
-        QVERIFY(!cb::fromJson(QJsonObject(), keep).isEmpty());
-    }
-
-    // Gửi Calib: khung 150 byte gửi nguyên vẹn qua đường Ethernet (không thêm byte nào), không chờ trả lời.
-    void calibServiceSendsPlainFrame()
-    {
-        Rig rig("monitor");
-        rig.link.start();
-        services::TrbCalib calib(&rig.link);
-        QSignalSpy done(&calib, &services::TrbCalib::commandFinished);
-        proto::calib::Data d;
-        d.rxEn = 0xF;
-        d.phaseTx[3] = 77;
-        calib.send(1, 2, d);
-        QVERIFY(done.wait(1000));
-        QVERIFY(done.last().at(1).toBool());
-        QVERIFY(done.last().at(0).toString().contains("MB2 / TRB3"));
-        QCOMPARE(rig.transport->written.size(), 1);
-        const QByteArray sent = rig.transport->written.first();
-        QCOMPARE(sent.size(), 150 + 3);                       // có thêm DEV (01 = TRB) và LEN (2 byte) sau AB CD
-        QCOMPARE(sent.left(7).toHex(), QByteArray("abcd0100991818"));   // LEN = 153 = 0x0099
-        QCOMPARE(proto::gwhdr::strip(sent), proto::calib::buildFrame(1, 2, d));   // bỏ 3 byte thì ra đúng khung gốc, CRC không đổi
-        QVERIFY(testsupport::crcOk(sent, 4 + 3));
-        calib.send(proto::calib::kBroadcast, proto::calib::kBroadcast, d);
-        QVERIFY(done.wait(1000));
-        QVERIFY(done.last().at(0).toString().contains("tất cả TRB"));
-        // nhóm log của các khung gửi xuống
-        QCOMPARE(ui::classifyFrame(proto::gwhdr::strip(sent)).group, int(ui::LogCalib));
-        QCOMPARE(ui::classifyFrame(trbcfg::buildReadRequest(1, 1)).group, int(ui::LogTrbConfig));
-    }
-
     // ---------- Khung điều khiển tổng ----------
     void controlFrameLayout()
     {
@@ -380,15 +193,9 @@ private slots:
         QCOMPARE(sp.left(5).toHex(), QByteArray("abcd020010"));             // DEV 02 (PSU), LEN = 16
         QCOMPARE(gh::strip(sp), psu);
 
-        const QByteArray beam = proto::beameth::buildFrame(proto::beameth::Params{});         // 42 byte = 3 khung 14 byte
+        const QByteArray beam = proto::beam::buildFrame(proto::beam::Params{});         // 42 byte = 3 khung 14 byte
         QCOMPARE(beam.size(), 42);
-        const QByteArray sb = gh::insertBeam(beam);
-        QCOMPARE(sb.size(), 47);
-        QCOMPARE(sb.left(5).toHex(), QByteArray("abcd05002f"));             // AB CD + TYPE 05 + LEN = 47, rồi 42 byte nguyên vẹn
-        QCOMPARE(sb.mid(5), beam);
-        QCOMPARE(gh::strip(sb), beam);
-        gh::Unwrapper u;
-        QCOMPARE(u.feed(sb), beam);                                         // Gateway bỏ 5 byte đầu
+        QVERIFY(gh::strip(beam).isEmpty());                                 // beam đi đường RS422, không có DEV + LEN: không bị nhận nhầm là khung Ethernet
     }
 
     // Ngưỡng lưu số thô (như cấu hình, file JSON); get() quy đổi cùng công thức với giá trị giám sát; 0 = tắt phía đó
@@ -452,7 +259,7 @@ private slots:
     // ---------- Beam Ethernet ----------
     void beamEthFrame()
     {
-        namespace be = proto::beameth;
+        namespace be = proto::beam;
         be::Params p;
         // Mỗi mode có giá trị riêng: mode 01 = (12.3, -4.5, 2400, 5), mode 10 = (-1.0, 0.0, 100, 6), mode 11 = (3276.7, -3276.8, 65535, 255)
         p.frame[0] = {12.3, -4.5, 2400, 5};     // x10 = 123 = 007B (byte thấp trước: 7B 00); -45 = FFD3 (D3 FF); 2400 = 0960 (60 09)
@@ -638,9 +445,6 @@ private slots:
         c = cls(trbctl::buildBeam(2, 6, {}));
         QCOMPARE(c.group, int(LogTrbMonitor));
         QCOMPARE(c.trb, 6);
-        QCOMPARE(cls(trbcfg::buildReadRequest(1, 1)).group, int(LogTrbConfig));
-        QCOMPARE(cls(trbcfg::buildWrite(1, 1, zeros(trbcfg::table().size()))).group, int(LogTrbConfig));
-        QCOMPARE(cls(configReply(1, 1, zeros(trbcfg::table().size()))).group, int(LogTrbConfig));
 
         // PSU
         QCOMPARE(cls(psuctl::buildControl(2, {})).group, int(LogPsuMonitor));
@@ -648,18 +452,6 @@ private slots:
         QByteArray psuMon(psumon::kLength, 0);
         psuMon.replace(2, 2, psumon::cmd());
         QCOMPARE(cls(psuMon).group, int(LogPsuMonitor));
-        QCOMPARE(cls(psucfg::buildReadRequest(2)).group, int(LogPsuConfig));
-        QCOMPARE(cls(psucfg::buildWrite(2, psucfg::defaultValues())).group, int(LogPsuConfig));
-        QByteArray psuReply(psucfg::kLength, 0);
-        psuReply.replace(2, 2, psucfg::replyCmd());
-        QCOMPARE(cls(psuReply).group, int(LogPsuConfig));
-
-        // Nạp code: FPGA (5555 6666 8888 AAAA 9999) và STM32 (9090 ... 9595)
-        for (const char *hex : {"abcd5555", "abcd6666", "abcd8888", "abcdaaaa", "abcd9999"})
-            QCOMPARE(cls(QByteArray::fromHex(hex) + QByteArray(10, 0)).group, int(LogFirmware));
-        QCOMPARE(cls(stmota::buildBegin(1, 100, 0)).group, int(LogFirmware));
-        QCOMPARE(cls(stmota::buildData(1, 0, QByteArray(4, 'x'))).group, int(LogFirmware));
-        QCOMPARE(cls(stmota::buildCtrl(1, stmota::kInfo)).group, int(LogFirmware));
 
         // Không nhận ra hoặc quá ngắn: hiện ở mọi trang (nhóm hệ thống)
         QCOMPARE(cls(QByteArray::fromHex("abcd7777") + QByteArray(10, 0)).group, int(LogSystem));
@@ -978,111 +770,26 @@ private slots:
         QCOMPARE(ui::tagged(ui::EventKind::Trip, "MB0 / TRB1: Trip"), QStringLiteral("[TRIP] MB0 / TRB1: Trip"));
         QCOMPARE(ui::eventTag(ui::EventKind::Net), QStringLiteral("NET"));
         QSet<QString> tags;
-        for (int k = int(ui::EventKind::Trip); k <= int(ui::EventKind::Auth); ++k) tags.insert(ui::eventTag(ui::EventKind(k)));
-        QCOMPARE(tags.size(), 11);                                // mọi loại có mã riêng
+        for (int k = int(ui::EventKind::Trip); k <= int(ui::EventKind::Err); ++k) tags.insert(ui::eventTag(ui::EventKind(k)));
+        QCOMPARE(tags.size(), 8);                                // mọi loại có mã riêng
     }
 
     // ---------- Phần đầu DEV + LEN cho bản tin PC -> Gateway (Ethernet) ----------
     void gatewayHeaderInsertAndStrip()
     {
         namespace gh = proto::gwhdr;
-        const QByteArray cfg = trbcfg::buildReadRequest(3, 4);                    // 10 byte
-        const QByteArray sent = gh::insert(gh::Trb, cfg);
-        QCOMPARE(sent.size(), 13);
-        QCOMPARE(sent.left(5), QByteArray::fromHex("ABCD01000D"));                // DEV 01, LEN 0x000D = 13 (tổng cả khung, big-endian)
-        QCOMPARE(sent.mid(5), cfg.mid(2));                                        // phần còn lại giữ nguyên, CRC không đổi
-        QCOMPARE(gh::strip(sent), cfg);
+        const QByteArray ctl = trbctl::buildControl(3, 4, trbctl::ControlCmd{});          // 14 byte
+        const QByteArray sent = gh::insert(gh::Trb, ctl);
+        QCOMPARE(sent.size(), 17);
+        QCOMPARE(sent.left(5), QByteArray::fromHex("ABCD010011"));                // DEV 01, LEN 0x0011 = 17 (tổng cả khung, big-endian)
+        QCOMPARE(sent.mid(5), ctl.mid(2));                                        // phần còn lại giữ nguyên, CRC không đổi
+        QCOMPARE(gh::strip(sent), ctl);
+        QCOMPARE(gh::add(gh::Trb, ctl), sent);
         QCOMPARE(gh::insert(gh::Psu, QByteArray(915, 'x').prepend("\xAB\xCD").left(915)).mid(2, 3), QByteArray::fromHex("02" "0396"));   // 915 + 3 = 918 = 0x0396
-        QVERIFY(gh::strip(cfg).isEmpty());                                        // khung gốc không có phần đầu
+        QVERIFY(gh::strip(ctl).isEmpty());                                        // khung gốc không có phần đầu
         QByteArray bad = sent;
-        bad[4] = char(0x0E);
+        bad[4] = char(0x12);
         QVERIFY(gh::strip(bad).isEmpty());                                        // LEN sai
-        // Bộ tách dòng byte: chia mảnh, nối nhiều khung.
-        const QByteArray stream = sent + gh::insert(gh::Trb, trbctl::buildControl(1, 1, trbctl::ControlCmd{})) + gh::insert(gh::Psu, psucfg::buildReadRequest(2));
-        gh::Unwrapper u;
-        QByteArray out;
-        for (int i = 0; i < stream.size(); i += 7) out += u.feed(stream.mid(i, 7));
-        QCOMPARE(out, cfg + trbctl::buildControl(1, 1, trbctl::ControlCmd{}) + psucfg::buildReadRequest(2));
-        // Chế độ Debug COM: không chèn.
-        gh::setDirectMode(true);
-        QCOMPARE(gh::add(gh::Trb, cfg), cfg);
-        gh::setDirectMode(false);
-        QCOMPARE(gh::add(gh::Trb, cfg), sent);
-    }
-
-    // ---------- Chế độ Debug COM ----------
-    void directQueryFrames()
-    {
-        const QByteArray t = proto::directq::buildTrb(3, 5);      // AB CD 23 23 MB TRB 00 00 CRC E1 E2
-        QCOMPARE(t.size(), 12);
-        QCOMPARE(t.left(6), QByteArray::fromHex("ABCD23230305"));
-        QCOMPARE(t.mid(6, 2), QByteArray(2, '\0'));
-        QCOMPARE(t.right(2), QByteArray::fromHex("E1E2"));
-        QVERIFY(testsupport::crcOk(t, 4));                          // CRC từ byte địa chỉ
-        const QByteArray p = proto::directq::buildPsu(2);         // AB CD 02 02 PSU 00 00 00 00 CRC E1 E2
-        QCOMPARE(p.size(), 13);
-        QCOMPARE(p.left(5), QByteArray::fromHex("ABCD020202"));
-        QCOMPARE(p.mid(5, 4), QByteArray(4, '\0'));
-        QCOMPARE(p.right(2), QByteArray::fromHex("E1E2"));
-        QVERIFY(testsupport::crcOk(p, 4));
-    }
-
-    void directPollerQueriesAndMarksSilentDevice()
-    {
-        Rig rig("monitor");
-        services::TrbMonitor::registerFrames(rig.registry, true);
-        model::DeviceStore store(2, 8);
-        model::PsuStore psuStore(1, 5);
-        services::TrbMonitor trbMon(&rig.link, &store, nullptr);
-        services::PsuMonitor psuMon(&rig.link, &psuStore, nullptr);
-        services::DirectPoller poller(&rig.link, &trbMon, &psuMon);
-        poller.setReplyTimeoutMs(60);
-        rig.link.start();                                           // sau khi poller đã nghe trạng thái đường truyền
-        QList<double> v = zeros(trbmon::kNumFields);
-        v[trbmon::kIdxPg] = 0x0F;
-        bool answer = true;
-        rig.transport->onWrite = [&](const QByteArray &d) {         // TRB thật: trả bản tin giám sát đúng địa chỉ được hỏi
-            if (answer && d.size() == 12 && d.mid(2, 2) == QByteArray::fromHex("2323"))
-                rig.transport->injectLater(monitorFrame(quint8(d.at(4)), quint8(d.at(5)), v));
-        };
-
-        poller.setTarget(services::DirectPoller::Kind::Trb, 1, 4);
-        QCOMPARE(poller.query(), proto::directq::buildTrb(1, 4));
-        poller.pollOnce();
-        QTRY_COMPARE_WITH_TIMEOUT(poller.replied(), quint64(1), 1000);
-        QCOMPARE(rig.transport->written.last(), proto::directq::buildTrb(1, 4));
-        QCOMPARE(store.trb(1, 4).status, model::Status::Ok);        // trả lời đi qua đường giám sát bình thường
-        QVERIFY(!store.trb(1, 4).noReply);
-        QCOMPARE(store.trb(1, 4).reply.okTotal, quint64(1));
-
-        answer = false;                                             // thiết bị im lặng: không có khung nào, nên KHÔNG có X (X chỉ khi nhận khung rỗng)
-        for (int i = 1; i <= 3; ++i) {
-            poller.pollOnce();
-            QTRY_COMPARE_WITH_TIMEOUT(poller.timeouts(), quint64(i), 1000);
-        }
-        QVERIFY(!store.trb(1, 4).noReply);
-        QCOMPARE(store.trb(1, 4).status, model::Status::Ok);        // không có cơ chế "3 lần thì mất kết nối"
-        QCOMPARE(store.trb(1, 4).reply.emptyTotal, quint64(3));      // nhưng vẫn tính vào thống kê lỗi
-        store.markStale(store.trb(1, 4).lastSeenMs + 5000, 3000);   // quá hạn không có khung nào: "?" (Lost)
-        QCOMPARE(store.trb(1, 4).status, model::Status::Lost);
-
-        poller.setTarget(services::DirectPoller::Kind::Psu, 2);     // PSU: lệnh 02 02, im lặng thì cũng không đặt X
-        poller.pollOnce();
-        QTRY_COMPARE_WITH_TIMEOUT(poller.timeouts(), quint64(4), 1000);
-        QCOMPARE(rig.transport->written.last(), proto::directq::buildPsu(2));
-        QVERIFY(!psuStore.psu(2).noReply);                              // PSU hỏi hết thời gian chờ: không đặt X (X chỉ khi nhận khung rỗng), chỉ tính vào thống kê lỗi
-        QCOMPARE(psuStore.psu(2).reply.emptyTotal, quint64(1));
-
-        const int before = rig.transport->written.size();           // đang chờ lệnh trước thì không gửi chồng, đóng đường thì không hỏi
-        poller.pollOnce();
-        poller.pollOnce();
-        QTest::qWait(10);                                           // Link gửi qua hàng đợi sự kiện
-        QCOMPARE(rig.transport->written.size(), before + 1);
-        QTRY_COMPARE_WITH_TIMEOUT(poller.timeouts(), quint64(5), 1000);
-        rig.transport->close();
-        QTest::qWait(20);
-        poller.pollOnce();
-        QCOMPARE(rig.transport->written.size(), before + 1);
     }
 
     // X chỉ khi nhận khung rỗng; ? chỉ khi không nhận được khung nào trong staleMs; không có cơ chế "đủ N khung rỗng thì ?".
@@ -1297,241 +1004,6 @@ private slots:
         QCOMPARE(events.last().at(3).toBool(), false);
 
         QVERIFY(engine.check(1, 1, v).isEmpty());                 // thiết bị khác không có ngưỡng
-    }
-
-    // ---------- Cấu hình ----------
-    void configJsonRoundTripAndRangeCheck()
-    {
-        QList<double> v = zeros(trbcfg::table().size());
-        v[trbcfg::table().indexOf("GENERAL", "TEMP_MCU_MAX")] = 1234;
-        v[trbcfg::table().indexOf("ADAR 3", "LDO")] = 200;
-        v[trbcfg::table().indexOf("GENERAL", "PERIOD_TR_DEBUG")] = 4000000000.0;
-        const QJsonObject json = trbcfg::toJson(v);
-        QCOMPARE(json.value("GENERAL").toObject().value("TEMP_MCU_MAX").toInt(), 1234);
-
-        QList<double> back = zeros(v.size());
-        trbcfg::fromJson(json, back);
-        QCOMPARE(back, v);
-
-        QList<double> keep = v;                                   // ngoài dải độ rộng hoặc kiểu sai thì giữ nguyên
-        QJsonObject odd;
-        odd["ADAR 3"] = QJsonObject{{"LDO", 256}, {"CONFIG_RESET", -1}, {"CONFIG_LDO", "x"}};
-        odd["GENERAL"] = QJsonObject{{"TEMP_MCU_MAX", 65536}};
-        trbcfg::fromJson(odd, keep);
-        QCOMPARE(keep, v);
-    }
-
-    void configFramesAreWellFormed()
-    {
-        const QByteArray r = trbcfg::buildReadRequest(6, 2);
-        QCOMPARE(r.toHex(), QByteArray("abcda3a3" "0602") + r.mid(6).toHex());
-        QCOMPARE(r.size(), 10);
-        QVERIFY(crcOk(r, 4));
-
-        QList<double> v = zeros(trbcfg::table().size());
-        v[0] = 0x010203;
-        const QByteArray w = trbcfg::buildWrite(6, 2, v);
-        QCOMPARE(w.size(), 520);
-        QCOMPARE(w.left(6).toHex(), QByteArray("abcda1a10602"));
-        QCOMPARE(w.mid(6, 3).toHex(), QByteArray("010203"));
-        QVERIFY(crcOk(w, 4));
-    }
-
-    void configWriteVerifyAndThresholds()
-    {
-        Rig rig("service");
-        services::TrbConfig::registerFrames(rig.registry, true);
-        rig.link.start();
-        FakeTrb trb;
-        trb.attach(rig.transport);
-        model::Thresholds thr(&trbmon::table());
-        services::TrbConfig cfg(&rig.link, &thr, QString(), 500, 0);
-        QSignalSpy finished(&cfg, &services::TrbConfig::finished);
-        QSignalSpy device(&cfg, &services::TrbConfig::deviceFinished);
-        QSignalSpy read(&cfg, &services::TrbConfig::configRead);
-
-        QList<double> v = zeros(trbcfg::table().size());
-        const FieldTable &t = trbcfg::table();
-        v[t.indexOf("GENERAL", "VOLTAGE_TRB_MAX")] = 3000;
-        v[t.indexOf("GENERAL", "VOLTAGE_TRB_MIN")] = 100;
-        v[t.indexOf("TRM 2", "I_SEN_3_MAX")] = 900;
-        v[t.indexOf("TRM 2", "I_SEN_3_MIN")] = 10;
-        cfg.writeFull({4, 6}, v);
-        QVERIFY(finished.wait(3000));
-        QCOMPARE(finished.last().at(0).toInt(), 1);
-        QCOMPARE(finished.last().at(1).toInt(), 0);
-        QVERIFY2(device.last().at(2).toBool(), qPrintable(device.last().at(3).toString()));
-        QCOMPARE(trb.config.value(FakeTrb::key(4, 6)), v);
-        QVERIFY(cfg.cached(4, 6) && *cfg.cached(4, 6) == v);
-        QVERIFY(cfg.cached(4, 7) == nullptr);
-        QVERIFY(read.size() >= 1);
-
-        QCOMPARE(thr.get(4, 6, trbmon::kIdxTrbV).max, 3000.0);                     // ngưỡng cập nhật từ cấu hình đọc về
-        QCOMPARE(thr.get(4, 6, trbmon::kIdxTrbV).min, 100.0);
-        QCOMPARE(thr.get(4, 6, trbmon::kIdxTrm0 + trbmon::kTrmFields + 2).max, 900.0);   // TRM2 I_SEN3
-        QVERIFY(!thr.get(4, 7, trbmon::kIdxTrbV).isSet());
-    }
-
-    // TRB ghi flash xong thì phản hồi A4: nhận được sớm và khớp thì thoát ngay (không chờ hết 3 s, không gửi A3).
-    void configWriteFinishesEarlyOnA4Reply()
-    {
-        Rig rig("monitor");
-        services::TrbConfig::registerFrames(rig.registry, true);
-        rig.link.start();
-        FakeTrb trb;
-        trb.replyToWrite = true;
-        trb.attach(rig.transport);
-        model::Thresholds thr(&trbmon::table());
-        services::TrbConfig cfg(&rig.link, &thr, QString(), 500, 3000);   // thời gian chờ phản hồi sau ghi: 3 s
-        QSignalSpy finished(&cfg, &services::TrbConfig::finished), device(&cfg, &services::TrbConfig::deviceFinished);
-        QElapsedTimer clock;
-        clock.start();
-        cfg.writeFull({1, 2}, zeros(trbcfg::table().size()));
-        QVERIFY(finished.wait(2500));
-        QVERIFY(clock.elapsed() < 1500);                                  // thoát sớm, xa mức 3000 ms
-        QVERIFY(device.last().at(2).toBool());
-        QVERIFY(device.last().at(3).toString().contains("A4"));
-        int reads = 0;
-        for (const QByteArray &d : rig.transport->written) reads += quint8(FakeTransport::unwrapped(d)[2]) == 0xA3;
-        QCOMPARE(reads, 0);                                                // không cần A3 hỏi lại
-
-        // Phản hồi A4 lệch giá trị đã ghi: chưa kết luận, hỏi lại bằng A3 để chốt (ở đây vẫn lệch nên báo không khớp).
-        trb.corruptField = 5;
-        cfg.writeFull({1, 2}, zeros(trbcfg::table().size()));
-        QVERIFY(finished.wait(3000));
-        reads = 0;
-        for (const QByteArray &d : rig.transport->written) reads += quint8(FakeTransport::unwrapped(d)[2]) == 0xA3;
-        QCOMPARE(reads, 1);
-        QVERIFY(!device.last().at(2).toBool());
-        QVERIFY(device.last().at(3).toString().contains("KHÔNG khớp"));
-    }
-
-    // Không có phản hồi A4 (hết thời gian chờ ghi): sau writeGap mới gửi A3 hỏi lại.
-    void configWaitsAfterWriteBeforeAskingBack()
-    {
-        Rig rig("monitor");
-        services::TrbConfig::registerFrames(rig.registry, true);
-        rig.link.start();
-        FakeTrb trb;
-        trb.attach(rig.transport);
-        QList<QPair<quint8, qint64>> seen;
-        QElapsedTimer clock;
-        clock.start();
-        auto inner = rig.transport->onWrite;
-        rig.transport->onWrite = [&](const QByteArray &d) { seen << qMakePair(quint8(d[2]), clock.elapsed()); inner(d); };
-        model::Thresholds thr(&trbmon::table());
-        services::TrbConfig cfg(&rig.link, &thr, QString(), 500, 400);
-        QSignalSpy finished(&cfg, &services::TrbConfig::finished);
-        cfg.writeFull({1, 2}, zeros(trbcfg::table().size()));
-        QVERIFY(finished.wait(5000));
-        qint64 writeAt = -1, readAfter = -1;
-        for (const auto &e : seen) {
-            if (e.first == 0xA1) writeAt = e.second;
-            else if (e.first == 0xA3 && writeAt >= 0 && readAfter < 0) readAfter = e.second;
-        }
-        QVERIFY(writeAt >= 0 && readAfter >= 0);
-        QVERIFY2(readAfter - writeAt >= 380, qPrintable(QString::number(readAfter - writeAt)));
-    }
-
-    void configVerifyDetectsMismatch()
-    {
-        Rig rig("service");
-        services::TrbConfig::registerFrames(rig.registry, true);
-        rig.link.start();
-        FakeTrb trb;
-        trb.corruptField = 10;
-        trb.attach(rig.transport);
-        model::Thresholds thr(&trbmon::table());
-        services::TrbConfig cfg(&rig.link, &thr, QString(), 500, 0);
-        QSignalSpy finished(&cfg, &services::TrbConfig::finished);
-        QSignalSpy device(&cfg, &services::TrbConfig::deviceFinished);
-
-        cfg.writeFull({0, 0}, zeros(trbcfg::table().size()));
-        QVERIFY(finished.wait(3000));
-        QCOMPARE(finished.last().at(1).toInt(), 1);
-        QVERIFY(device.last().at(3).toString().contains("KHÔNG khớp"));
-    }
-
-    void configBatchApplyKeepsOtherFieldsAndReportsTimeouts()
-    {
-        Rig rig("service");
-        services::TrbConfig::registerFrames(rig.registry, true);
-        rig.link.start();
-        FakeTrb trb;
-        trb.attach(rig.transport);
-
-        const FieldTable &t = trbcfg::table();
-        const int own = t.indexOf("CAL", "dx");
-        const int shared = t.indexOf("GENERAL", "TEMP_OFFSET_MCU");
-        QList<double> a = zeros(t.size()), b = zeros(t.size());
-        a[own] = 111;
-        b[own] = 222;
-        trb.config[FakeTrb::key(0, 1)] = a;
-        trb.config[FakeTrb::key(0, 2)] = b;                       // TRB 0/3 không có trong trb.config: không trả lời
-
-        model::Thresholds thr(&trbmon::table());
-        services::TrbConfig cfg(&rig.link, &thr, QString(), 150, 0);
-        QSignalSpy finished(&cfg, &services::TrbConfig::finished);
-        QSignalSpy progress(&cfg, &services::TrbConfig::progress);
-        QSignalSpy device(&cfg, &services::TrbConfig::deviceFinished);
-
-        cfg.applyChanges({{0, 1}, {0, 2}, {0, 3}}, {{shared, 42}});
-        QVERIFY(finished.wait(5000));
-        QCOMPARE(finished.last().at(0).toInt(), 2);
-        QCOMPARE(finished.last().at(1).toInt(), 1);
-        QCOMPARE(trb.config[FakeTrb::key(0, 1)].at(shared), 42.0);
-        QCOMPARE(trb.config[FakeTrb::key(0, 2)].at(shared), 42.0);
-        QCOMPARE(trb.config[FakeTrb::key(0, 1)].at(own), 111.0);  // trường không sửa giữ nguyên theo từng TRB
-        QCOMPARE(trb.config[FakeTrb::key(0, 2)].at(own), 222.0);
-        QVERIFY(!trb.config.contains(FakeTrb::key(0, 3)));
-        QCOMPARE(device.last().at(2).toBool(), false);
-        QVERIFY(device.last().at(3).toString().contains("không trả lời"));
-        QCOMPARE(progress.last().at(0).toInt(), 3);
-        QCOMPARE(progress.last().at(1).toInt(), 3);
-        QVERIFY(!cfg.busy());
-    }
-
-    void configWriteFullToSeveralTrbs()
-    {
-        Rig rig("service");
-        services::TrbConfig::registerFrames(rig.registry, true);
-        rig.link.start();
-        FakeTrb trb;
-        trb.attach(rig.transport);
-        trb.config[FakeTrb::key(1, 1)] = QList<double>(trbcfg::table().size(), 9.0);   // cấu hình cũ bị ghi đè hoàn toàn
-
-        model::Thresholds thr(&trbmon::table());
-        services::TrbConfig cfg(&rig.link, &thr, QString(), 500, 0);
-        QSignalSpy finished(&cfg, &services::TrbConfig::finished);
-
-        QList<double> v = zeros(trbcfg::table().size());
-        v[trbcfg::table().indexOf("GENERAL", "PULSE_TR_MAX")] = 5;
-        cfg.writeFullMany({{1, 1}, {1, 2}, {19, 7}}, v);
-        QVERIFY(finished.wait(5000));
-        QCOMPARE(finished.last().at(0).toInt(), 3);
-        QCOMPARE(finished.last().at(1).toInt(), 0);
-        for (auto k : {FakeTrb::key(1, 1), FakeTrb::key(1, 2), FakeTrb::key(19, 7)}) QCOMPARE(trb.config.value(k), v);
-        QCOMPARE(trb.writes, 3);
-    }
-
-    void configIgnoresNewJobWhileBusy()
-    {
-        Rig rig("service");
-        services::TrbConfig::registerFrames(rig.registry, true);
-        rig.link.start();
-        FakeTrb trb;
-        trb.attach(rig.transport);
-        model::Thresholds thr(&trbmon::table());
-        services::TrbConfig cfg(&rig.link, &thr, QString(), 500, 0);
-        QSignalSpy finished(&cfg, &services::TrbConfig::finished);
-
-        const QList<double> v = zeros(trbcfg::table().size());
-        cfg.writeFull({0, 0}, v);
-        QVERIFY(cfg.busy());
-        cfg.writeFull({0, 1}, v);                                 // bị bỏ qua vì đang bận
-        QVERIFY(finished.wait(3000));
-        QCOMPARE(finished.size(), 1);
-        QVERIFY(!trb.config.contains(FakeTrb::key(0, 1)));
     }
 
     // ---------- Log nhị phân nén (.alog) ----------

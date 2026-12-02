@@ -2,25 +2,19 @@
 #include "../proto/psu_address.h"
 #include "overview_grid.h"
 #include "reply_error_map.h"
-#include "auth.h"
-#include "beam_eth_page.h"
-#include "direct_page.h"
-#include "calib_page.h"
+#include "beam_page.h"
 #include "log_viewer_page.h"
-#include "firmware_page.h"
-#include "psu_config_page.h"
 #include "psu_grid.h"
 #include "psu_page.h"
-#include "sim_page.h"
 #include "status_pill.h"
 #include "theme.h"
 #include "time_text.h"
-#include "trb_config_page.h"
 #include "trb_detail_page.h"
 #include "../proto/psu_monitor_proto.h"
 #include "../proto/trb_monitor_proto.h"
 #include <QCheckBox>
 #include <QComboBox>
+#include <QIntValidator>
 #include <QLineEdit>
 #include <QSerialPortInfo>
 #include <QSpinBox>
@@ -59,8 +53,7 @@ QTextCharFormat eventFormat(const QString &line)
     static const Look kLooks[] = {
         {"TRIP", "#B91C1C", "#FEE2E2", true},  {"PG", "#B91C1C", "#FEE2E2", true}, {"ERR", "#B91C1C", nullptr, true},
         {"WARN", "#B45309", "#FEF3C7", true},  {"OK", "#15803D", nullptr, false},  {"CTRL", "#1D4ED8", nullptr, false},
-        {"CFG", "#0F766E", nullptr, false},    {"DBG", "#7C3AED", nullptr, false}, {"OTA", "#9333EA", nullptr, false},
-        {"NET", "#6B7280", nullptr, false},    {"AUTH", "#92400E", nullptr, false}};
+        {"DBG", "#7C3AED", nullptr, false},    {"NET", "#6B7280", nullptr, false}};
     QTextCharFormat f;
     const int open = line.indexOf(QLatin1Char('['));
     const int close = open >= 0 ? line.indexOf(QLatin1Char(']'), open) : -1;
@@ -94,8 +87,7 @@ void appendColored(QPlainTextEdit *edit, const QString &line)
 EventKind kindOf(model::Status to)
 {
     using model::Status;
-    return to == Status::Trip ? EventKind::Trip : to == Status::Warning ? EventKind::Warn
-         : to == Status::Updating ? EventKind::Ota : EventKind::Ok;
+    return to == Status::Trip ? EventKind::Trip : to == Status::Warning ? EventKind::Warn : EventKind::Ok;
 }
 }
 
@@ -108,12 +100,12 @@ QString trbName(int mb, int trb) { return QStringLiteral("MB%1 / TRB%2").arg(mb 
 MainWindow::MainWindow(const AppContext &ctx, QWidget *parent)
     : QMainWindow(parent), m_ctx(ctx), m_store(ctx.store)
 {
-    setWindowTitle(QStringLiteral("ACTL Tool"));
+    setWindowTitle(QStringLiteral("RDPU Sim - giám sát, điều khiển (Ethernet) và beam (RS422)"));
     setMinimumSize(1100, 560);   // đặt sẵn để layout không tự nới cửa sổ quá màn hình; trang nào lớn hơn thì cuộn
     // Nhóm log hiển thị ở từng trang (theo thứ tự trang bên dưới); Tổng quan hiện tất cả.
-    // Đường kết nối của từng trang: 0 = Ethernet tới Gateway (mọi chức năng dùng chung), -1 = trang không dùng đường nào.
-    m_pageConn = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1};
-    m_pageGroups = {LogAll, LogTrbMonitor, LogTrbConfig, LogPsuMonitor, LogPsuConfig, LogFirmware, LogBeam, LogCalib, LogAll, LogAll, LogSystem};
+    // Đường kết nối của từng trang: 0 = Ethernet tới ACTL (giám sát, điều khiển), 1 = RS422 COM (beam), -1 = trang không dùng đường nào.
+    m_pageConn = {0, 0, 0, 1, -1};
+    m_pageGroups = {LogAll, LogTrbMonitor, LogPsuMonitor, LogBeam, LogSystem};
 
     // Điều hướng trái + các trang.
     m_nav = new QListWidget;
@@ -133,49 +125,14 @@ MainWindow::MainWindow(const AppContext &ctx, QWidget *parent)
     m_pages->addWidget(scrollPage(buildOverviewPage()));
     m_nav->addItem(QStringLiteral("Chi tiết TRB"));
     m_pages->addWidget(m_detailHolder = scrollPage(m_detail = new TrbDetailPage(m_store, ctx.trbControl, ctx.thresholds)));
-    m_nav->addItem(QStringLiteral("Cấu hình TRB"));
-    m_pages->addWidget(scrollPage(new TrbConfigPage(ctx)));
     m_nav->addItem(QStringLiteral("PSU"));
     m_pages->addWidget(m_psuHolder = scrollPage(m_psu = new PsuPage(ctx)));
-    m_nav->addItem(QStringLiteral("Cấu hình PSU"));
-    m_pages->addWidget(scrollPage(new PsuConfigPage(ctx)));
-    m_nav->addItem(QStringLiteral("Nạp code"));
-    m_pages->addWidget(scrollPage(new FirmwarePage(ctx)));
     m_nav->addItem(QStringLiteral("Giả lập beam RDPU"));
-    auto *beamPage = new BeamEthPage(ctx);
+    auto *beamPage = new BeamPage(ctx);
     m_pages->addWidget(scrollPage(beamPage));
-    connect(beamPage, &BeamEthPage::logEvent, this, [this](const QString &text) { logEvent(text, LogBeam); });
-    m_nav->addItem(QStringLiteral("Calib"));
-    auto *calibPage = new CalibPage(ctx);
-    m_pages->addWidget(scrollPage(calibPage));
-    connect(ctx.trbCalib, &services::TrbCalib::commandFinished, this, [this](const QString &d, bool sent) {
-        logEvent(tagged(sent ? EventKind::Ctrl : EventKind::Err,
-                         (sent ? QStringLiteral("Đã gửi (không chờ ACK): ") : QStringLiteral("KHÔNG gửi được, chưa kết nối Gateway: ")) + d),
-                 LogCalib);
-    });
-    m_nav->addItem(QStringLiteral("Debug COM"));
-    auto *directPage = new DirectPage(ctx);
-    m_pages->addWidget(scrollPage(directPage));
-    const int directRow = m_nav->count() - 1;
-    connect(directPage, &DirectPage::logEvent, this, [this](const QString &text) { logEvent(text, LogAll); });
-    connect(directPage, &DirectPage::showTrb, this, &MainWindow::showDetail);
-    connect(directPage, &DirectPage::showPsu, this, &MainWindow::showPsu);
-    connect(directPage, &DirectPage::directModeChanged, this, [this, directRow](bool on) {
-        m_directMode = on;
-        m_tcpState = core::Transport::State::Closed;
-        if (m_refreshConn) m_refreshConn();
-        m_nav->item(directRow)->setText(on ? QStringLiteral("Debug COM (đang bật)") : QStringLiteral("Debug COM"));
-        syncConnPill();
-    });
+    connect(beamPage, &BeamPage::logEvent, this, [this](const QString &text) { logEvent(text, LogBeam); });
     m_nav->addItem(QStringLiteral("Xem log"));
     m_pages->addWidget(new LogViewerPage(ctx));       // tự có vùng cuộn riêng cho đồ thị
-    m_nav->addItem(QStringLiteral("Giả lập"));
-    auto *simPage = new SimPage(ctx);
-    m_pages->addWidget(scrollPage(simPage));
-    const int simRow = m_nav->count() - 1;
-    connect(simPage, &SimPage::runningChanged, this, [this, simRow](bool on) {   // nhắc đang giả lập để không nhầm với thiết bị thật
-        m_nav->item(simRow)->setText(on ? QStringLiteral("Giả lập (đang chạy)") : QStringLiteral("Giả lập"));
-    });
     connect(m_nav, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
     connect(m_nav, &QListWidget::currentRowChanged, this, [this] { refilterLogs(); });
     m_nav->setCurrentRow(0);
@@ -185,10 +142,6 @@ MainWindow::MainWindow(const AppContext &ctx, QWidget *parent)
         logEvent(tagged(sent ? EventKind::Ctrl : EventKind::Err,
                          (sent ? QStringLiteral("Đã gửi (không chờ ACK): ") : QStringLiteral("KHÔNG gửi được, chưa kết nối Gateway: ")) + d),
                  LogTrbMonitor);
-    });
-    connect(ctx.trbConfig, &services::TrbConfig::deviceFinished, this, [this](int mb, int trb, bool ok, const QString &m) {
-        logEvent(tagged(ok ? EventKind::Cfg : EventKind::Err,
-                         QStringLiteral("Cấu hình %1: %2%3").arg(trbName(mb, trb), ok ? QString() : QStringLiteral("LỖI, "), m)), LogTrbConfig);
     });
     connect(ctx.trbControl, &services::TrbControl::debugTrbChanged, this, [this] {
         const auto d = m_ctx.trbControl->debugTrb();
@@ -200,10 +153,6 @@ MainWindow::MainWindow(const AppContext &ctx, QWidget *parent)
                          (sent ? QStringLiteral("Đã gửi (không chờ ACK): ") : QStringLiteral("KHÔNG gửi được, chưa kết nối Gateway: ")) + d),
                  LogPsuMonitor);
     });
-    connect(ctx.psuConfig, &services::PsuConfig::deviceFinished, this, [this](int addr, bool ok, const QString &m) {
-        logEvent(tagged(ok ? EventKind::Cfg : EventKind::Err,
-                         QStringLiteral("Cấu hình PSU %1: %2%3").arg(proto::psuaddr::displayNo(addr)).arg(ok ? QString() : QStringLiteral("LỖI, "), m)), LogPsuConfig);
-    });
     connect(ctx.psuStore, &model::PsuStore::psuStatusChanged, this, [this](int addr, Status from, Status to) {
         m_listDirty = true;
         if (from == Status::NoData && to == Status::Ok) return; // lần đầu thấy PSU: không cần báo
@@ -211,14 +160,6 @@ MainWindow::MainWindow(const AppContext &ctx, QWidget *parent)
         logEvent(tagged(kindOf(to), from == Status::Lost ? QStringLiteral("PSU %1: %2").arg(proto::psuaddr::displayNo(addr)).arg(statusText(to))
                                                          : QStringLiteral("PSU %1: %2 → %3").arg(proto::psuaddr::displayNo(addr)).arg(statusText(from), statusText(to))),
                  LogPsuMonitor);
-    });
-    connect(ctx.fpgaOta, &services::FpgaOta::finished, this, [this](const QString &s) { logEvent(tagged(EventKind::Ota, QStringLiteral("Nạp FPGA: ") + s), LogFirmware); });
-    connect(ctx.stmOta, &services::StmOta::deviceFinished, this, [this](int addr, bool ok, const QString &m) {
-        logEvent(tagged(ok ? EventKind::Ota : EventKind::Err,
-                         QStringLiteral("Nạp STM32 PSU %1: %2%3").arg(proto::psuaddr::displayNo(addr)).arg(ok ? QString() : QStringLiteral("LỖI, "), m)), LogFirmware);
-    });
-    connect(ctx.auth, &Auth::lockedChanged, this, [this](bool locked) {
-        logEvent(tagged(EventKind::Auth, locked ? QStringLiteral("Đã khóa chế độ kỹ sư") : QStringLiteral("Đã mở khóa chế độ kỹ sư")));
     });
 
     auto *body = new QWidget;
@@ -254,13 +195,16 @@ MainWindow::MainWindow(const AppContext &ctx, QWidget *parent)
                  LogTrbMonitor, mb, trb);
     });
 
-    watchLink(ctx.monitorLink, QStringLiteral("Gateway (TCP)"), m_tcpPill, m_tcpButton);
+    watchLink(ctx.monitorLink, QStringLiteral("ACTL (TCP)"), QStringLiteral("ACTL (ETH)"), m_tcpPill, m_tcpButton, m_tcpState,
+              [this](bool closed) { m_tcpAddress->setEnabled(closed); m_tcpPort->setEnabled(closed); });
+    watchLink(ctx.beamLink, QStringLiteral("RS422 beam (COM)"), QStringLiteral("RS422 beam"), m_beamPill, m_beamButton, m_beamState,
+              [this](bool closed) { m_beamPort->setEnabled(closed); m_beamBaud->setEnabled(closed); m_beamScan->setEnabled(closed); });
     // Khung đủ độ dài nhưng bị loại: ghi vào khung Sự kiện để biết lý do (tối đa một dòng mỗi 2 giây, không đầy log khi đường truyền lỗi liên tục).
     connect(ctx.monitorLink, &core::Link::frameRejected, this, [this](const QString &text) {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (now - m_lastRejectLogMs < 2000) return;
         m_lastRejectLogMs = now;
-        logEvent(tagged(EventKind::Err, QStringLiteral("Gateway (TCP): ") + text), LogSystem);
+        logEvent(tagged(EventKind::Err, QStringLiteral("ACTL (TCP): ") + text), LogSystem);
     });
     connect(ctx.monitorLink, &core::Link::rxErrorsChanged, this, [this](quint64 crc, quint64 dropped, quint64 tailer) {
         m_rxErrText = QStringLiteral("Lỗi CRC: %1 · Sai đuôi: %2 · Byte bỏ qua: %3").arg(crc).arg(tailer).arg(dropped);
@@ -294,7 +238,7 @@ QWidget *MainWindow::buildTopBar()
     pl->setVerticalSpacing(8);
     m_tcpPill = new StatusPill;
     pl->addWidget(m_tcpPill, 0, 0);
-    const int rowOf[1] = {0};
+    const int rowOf[2] = {0, 1};
     auto box = [&](int index) {
         auto *w = new QWidget;
         auto *bl = new QHBoxLayout(w);
@@ -303,11 +247,11 @@ QWidget *MainWindow::buildTopBar()
         return bl;
     };
 
-    // Giám sát (Tổng quan, Chi tiết TRB, PSU): PC là TCP client, nối tới Gateway (TCP server).
+    // Giám sát và điều khiển (Tổng quan, Chi tiết TRB, PSU): nối tới ACTL (TCP server) như một PC.
     m_tcpAddress = new QLineEdit(cfg.monitorAddress);
     m_tcpAddress->setFixedWidth(120);
-    m_tcpAddress->setToolTip(QStringLiteral("Địa chỉ IP của Gateway (cùng dải mạng với PC, ví dụ 192.168.1.10)"));
-    m_tcpAddress->setPlaceholderText(QStringLiteral("IP Gateway"));
+    m_tcpAddress->setToolTip(QStringLiteral("Địa chỉ IP của ACTL (cùng dải mạng, ví dụ 192.168.1.10)"));
+    m_tcpAddress->setPlaceholderText(QStringLiteral("IP ACTL"));
     m_tcpPort = new QSpinBox;
     m_tcpPort->setRange(1, 65535);
     m_tcpPort->setValue(cfg.monitorPort);
@@ -324,6 +268,39 @@ QWidget *MainWindow::buildTopBar()
         }
     }
 
+    // Beam: RS422 COM riêng, chỉ gửi.
+    m_beamPill = new StatusPill;
+    pl->addWidget(m_beamPill, 1, 0);
+    m_beamPort = new QComboBox;
+    m_beamPort->setEditable(true);
+    m_beamPort->setMinimumWidth(110);
+    m_beamPort->setToolTip(QStringLiteral("Cổng COM (RS422 qua bộ chuyển đổi) gửi bản tin beam 42 byte"));
+    m_beamScan = new QPushButton(QStringLiteral("Quét"));
+    theme::setRole(m_beamScan, "secondary");
+    auto scan = [this] {
+        const QString keep = m_beamPort->currentText();
+        m_beamPort->clear();
+        for (const QSerialPortInfo &i : QSerialPortInfo::availablePorts()) m_beamPort->addItem(i.portName());
+        m_beamPort->setCurrentText(keep);
+    };
+    scan();
+    m_beamPort->setCurrentText(cfg.beamPort);
+    connect(m_beamScan, &QPushButton::clicked, this, scan);
+    m_beamBaud = new QComboBox;
+    m_beamBaud->setEditable(true);
+    m_beamBaud->setValidator(new QIntValidator(1200, 4000000, m_beamBaud));
+    for (int b : {9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600}) m_beamBaud->addItem(QString::number(b));
+    m_beamBaud->setCurrentText(QString::number(cfg.beamBaud));
+    m_beamButton = new QPushButton;
+    connect(m_beamButton, &QPushButton::clicked, this, &MainWindow::toggleBeam);
+    {
+        auto *bl = box(1);
+        bl->addWidget(m_beamPort);
+        bl->addWidget(m_beamScan);
+        bl->addWidget(m_beamBaud);
+        bl->addWidget(m_beamButton);
+    }
+
     l->addStretch(1);
 
     for (StatusPill *&pill : m_counterPills) {
@@ -334,7 +311,7 @@ QWidget *MainWindow::buildTopBar()
     {   // thống kê lỗi nhận
         m_rxErrLabel = new QLabel(m_rxErrText);
         theme::setRole(m_rxErrLabel, "muted");
-        pl->addWidget(m_rxErrLabel, 1, 0, 1, 2);
+        pl->addWidget(m_rxErrLabel, 2, 0, 1, 2);
     }
     return bar;
 }
@@ -343,7 +320,7 @@ QWidget *MainWindow::buildTopBar()
 void MainWindow::syncConnPill()
 {
     if (!m_connPill) return;
-    StatusPill *pills[] = {m_tcpPill};
+    StatusPill *pills[] = {m_tcpPill, m_beamPill};
     const int page = m_nav ? m_nav->currentRow() : 0;
     const int which = page >= 0 && page < m_pageConn.size() ? m_pageConn.at(page) : -1;
     if (which >= 0) {
@@ -371,26 +348,23 @@ void MainWindow::showConnBox()
     syncConnPill();
 }
 
-// Theo dõi một link: nhãn trạng thái, chữ trên nút, sự kiện, hex thô.
-void MainWindow::watchLink(core::Link *link, const QString &title, StatusPill *pillLabel, QPushButton *button)
+// Theo dõi một link: nhãn trạng thái, chữ trên nút, sự kiện, hex thô. inputsEnabled(true) khi đường đang đóng (cho sửa địa chỉ / cổng).
+void MainWindow::watchLink(core::Link *link, const QString &title, const QString &shortName, StatusPill *pillLabel, QPushButton *button,
+                           core::Transport::State &stateVar, const std::function<void(bool)> &inputsEnabled)
 {
     using S = core::Transport::State;
-    auto show = [=](S s) {
-        m_tcpState = s;
+    auto show = [=, &stateVar](S s) {
+        stateVar = s;
         const QString state = s == S::Connected ? QStringLiteral("đã kết nối")
-                            : s == S::Waiting   ? QStringLiteral("đang nối Gateway") : QStringLiteral("đóng");
+                            : s == S::Waiting   ? QStringLiteral("đang nối") : QStringLiteral("đóng");
         const Status look = s == S::Connected ? Status::Ok : s == S::Waiting ? Status::Warning : Status::Lost;
-        pillLabel->setPill(theme::statusMark(look) + QLatin1Char(' ') + (m_directMode ? QStringLiteral("COM trực tiếp") : QStringLiteral("Gateway (ETH)")),
-                           theme::statusColor(look), theme::statusTextColor(look));
+        pillLabel->setPill(theme::statusMark(look) + QLatin1Char(' ') + shortName, theme::statusColor(look), theme::statusTextColor(look));
         pillLabel->setToolTip(title + QStringLiteral(": ") + state);
         button->setText(s == S::Closed ? QStringLiteral("Kết nối") : QStringLiteral("Ngắt"));
-        m_tcpAddress->setEnabled(!m_directMode && m_tcpState == S::Closed);
-        m_tcpPort->setEnabled(!m_directMode && m_tcpState == S::Closed);
-        button->setEnabled(!m_directMode);   // Debug COM: cổng COM mở ở tab Debug COM, không dùng nút này
+        inputsEnabled(s == S::Closed);
         return title + QStringLiteral(": ") + state;
     };
     show(S::Closed);
-    m_refreshConn = [=] { show(m_tcpState); };
     connect(link, &core::Link::stateChanged, this, [=](S s) { logEvent(tagged(EventKind::Net, show(s))); });
     connect(link, &core::Link::errorOccurred, this,
             [=](const QString &m) { logEvent(tagged(EventKind::Err, QStringLiteral("Lỗi %1: %2").arg(title, m))); });
@@ -405,12 +379,26 @@ void MainWindow::watchLink(core::Link *link, const QString &title, StatusPill *p
     });
 }
 
+void MainWindow::toggleBeam()
+{
+    core::Link *link = m_ctx.beamLink;
+    if (m_beamState != core::Transport::State::Closed) { QMetaObject::invokeMethod(link, &core::Link::stop); return; }
+    const QString port = m_beamPort->currentText().trimmed();
+    if (port.isEmpty()) { logEvent(tagged(EventKind::Err, QStringLiteral("Chưa chọn cổng COM cho beam"))); return; }
+    const int baud = m_beamBaud->currentText().toInt();
+    if (baud <= 0) { logEvent(tagged(EventKind::Err, QStringLiteral("Baud không hợp lệ"))); return; }
+    Settings::save("beam/port", port);
+    Settings::save("beam/baud", baud);
+    core::SerialTransport *t = m_ctx.beamSerial;
+    QMetaObject::invokeMethod(link, [=] { t->configure(port, baud); link->start(); });
+}
+
 void MainWindow::toggleTcp()
 {
     core::Link *link = m_ctx.monitorLink;
     if (m_tcpState != core::Transport::State::Closed) { QMetaObject::invokeMethod(link, &core::Link::stop); return; }
     const QString host = m_tcpAddress->text().trimmed();
-    if (host.isEmpty()) { logEvent(tagged(EventKind::Err, QStringLiteral("Chưa nhập địa chỉ IP của Gateway"))); return; }
+    if (host.isEmpty()) { logEvent(tagged(EventKind::Err, QStringLiteral("Chưa nhập địa chỉ IP của ACTL"))); return; }
     const quint16 port = quint16(m_tcpPort->value());
     Settings::save("monitor/gatewayAddress", host);
     Settings::save("monitor/gatewayPort", port);

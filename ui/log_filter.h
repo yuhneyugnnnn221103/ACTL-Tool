@@ -6,19 +6,15 @@
 namespace ui {
 
 enum LogGroup {
-    LogSystem = 0,          // kết nối, lỗi đường truyền, khóa kỹ sư: hiện ở mọi trang
-    LogTrbMonitor = 1,      // giám sát, điều khiển, beam, cảnh báo, trip của TRB
-    LogTrbConfig = 2,
-    LogPsuMonitor = 4,
-    LogPsuConfig = 8,
-    LogFirmware = 16,       // nạp FPGA và STM32
-    LogBeam = 32,           // điều khiển beam qua Ethernet
-    LogCalib = 64,          // bản tin Calib
-    LogAll = 127
+    LogSystem = 0,          // kết nối, lỗi đường truyền: hiện ở mọi trang
+    LogTrbMonitor = 1,      // giám sát, điều khiển, cảnh báo, trip của TRB
+    LogPsuMonitor = 4,      // giám sát, điều khiển PSU
+    LogBeam = 32,           // bản tin beam gửi qua RS422 COM
+    LogAll = 37
 };
 
 // Mã loại sự kiện đặt ở đầu mỗi dòng trong khung Sự kiện, ví dụ "[TRIP] MB0 / TRB3: Trip".
-enum class EventKind { Trip, Warn, Ok, Pg, Ctrl, Cfg, Debug, Ota, Net, Err, Auth };
+enum class EventKind { Trip, Warn, Ok, Pg, Ctrl, Debug, Net, Err };
 QString eventTag(EventKind k);                          // "TRIP", "WARN", ...
 QString tagged(EventKind k, const QString &text);       // "[TRIP] text"
 

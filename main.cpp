@@ -5,7 +5,6 @@
 #include "proto/trb_monitor_proto.h"
 #include "services/psu_monitor.h"
 #include "services/trb_monitor.h"
-#include "ui/auth.h"
 #include "ui/main_window.h"
 #include "ui/theme.h"
 #include <QApplication>
@@ -25,26 +24,24 @@ int main(int argc, char *argv[])
     // Mọi service đăng ký CMD nhận của mình tại đây, trước khi link chạy.
     core::FrameRegistry registry;
     services::TrbMonitor::registerFrames(registry, cfg.trbCheckCrc);
-    services::TrbConfig::registerFrames(registry, cfg.trbCheckCrc);
     services::PsuMonitor::registerFrames(registry, cfg.psuCheckCrc);
-    services::PsuConfig::registerFrames(registry, cfg.psuCheckCrc);
-    services::FpgaOta::registerFrames(registry);
-    services::StmOta::registerFrames(registry);
 
-    // Một đường truyền duy nhất (Ethernet tới Gateway) chạy trên thread I/O riêng: giám sát, điều khiển, cấu hình, nạp code, Calib đều đi đường này.
+    // Hai đường truyền chạy trên thread I/O riêng:
+    //   monitor: Ethernet tới ACTL (Gateway), giám sát và điều khiển TRB / PSU (chạy song song với PC thật đang nối cùng ACTL)
+    //   beam:    RS422 COM, chỉ gửi bản tin beam 42 byte, không nhận bản tin nào
     core::Transport *monitorTransport;
     if (cfg.monitorReplayFile.isEmpty())
-    {
-        ctx.tcp = new core::TcpClientTransport(cfg.monitorAddress, cfg.monitorPort);
-        ctx.serial = new core::SerialTransport(cfg.directPort, cfg.directBaud);
-        monitorTransport = ctx.sw = new core::SwitchTransport(ctx.tcp, ctx.serial);   // Ethernet mặc định; chuyển sang COM ở tab Debug COM
-    }
+        monitorTransport = ctx.tcp = new core::TcpClientTransport(cfg.monitorAddress, cfg.monitorPort);
     else
         monitorTransport = new core::ReplayTransport(cfg.monitorReplayFile, cfg.replayIntervalMs, true);
     ctx.monitorLink = new core::Link(QStringLiteral("monitor"), monitorTransport, &registry);
 
+    core::FrameRegistry beamRegistry;   // đường beam không có bản tin nhận: registry rỗng
+    ctx.beamSerial = new core::SerialTransport(cfg.beamPort, cfg.beamBaud);
+    ctx.beamLink = new core::Link(QStringLiteral("beam"), ctx.beamSerial, &beamRegistry);
+
     QThread ioThread;
-    for (core::Link *l : {ctx.monitorLink}) {
+    for (core::Link *l : {ctx.monitorLink, ctx.beamLink}) {
         l->moveToThread(&ioThread);
         QObject::connect(&ioThread, &QThread::finished, l, &QObject::deleteLater);
     }
@@ -70,30 +67,15 @@ int main(int argc, char *argv[])
     services::AlarmEngine alarms(&thresholds, &proto::trbmon::table());
     services::TrbMonitor trbMonitor(ctx.monitorLink, &store, &alarms);
     services::TrbControl trbControl(ctx.monitorLink);
-    services::TrbConfig trbConfig(ctx.monitorLink, &thresholds, cfg.thresholdsFile, cfg.cfgReadTimeoutMs, cfg.cfgWriteGapMs);
     services::AlarmEngine psuAlarms(&psuThresholds, &proto::psumon::table());
     services::PsuMonitor psuMonitor(ctx.monitorLink, &psuStore, &psuAlarms);
     services::PsuControl psuControl(ctx.monitorLink);
-    services::PsuConfig psuConfig(ctx.monitorLink, &psuThresholds, cfg.psuThresholdsFile, cfg.cfgReadTimeoutMs, cfg.cfgWriteGapMs);
     services::LogRecorder logger(cfg.logDir, cfg.logPeriodMs);
     logger.setMaxFileBytes(qint64(cfg.logMaxFileMb) * 1024 * 1024);
-    services::DirectPoller directPoller(ctx.monitorLink, &trbMonitor, &psuMonitor);
-    directPoller.setPeriodMs(cfg.directPeriodMs);
-    ctx.directPoller = &directPoller;
-    services::TrbCalib trbCalib(ctx.monitorLink);
-    ctx.trbCalib = &trbCalib;
-    services::FpgaOta fpgaOta(ctx.monitorLink);
-    services::StmOta stmOta(ctx.monitorLink);
-    ctx.fpgaOta = &fpgaOta;
-    ctx.stmOta = &stmOta;
-    ui::Auth auth(cfg.passwordHash, cfg.lockMinutes);
     ctx.trbControl = &trbControl;
     ctx.psuControl = &psuControl;
-    ctx.psuConfig = &psuConfig;
-    ctx.trbConfig = &trbConfig;
     logger.setRecording(cfg.logAutoStart);
     ctx.logger = cfg.logEnabled ? &logger : nullptr;
-    ctx.auth = &auth;
 
     if (cfg.logEnabled)
         QObject::connect(&psuMonitor, &services::PsuMonitor::psuUpdated, &logger, [&](int addr, bool changed) {
@@ -104,7 +86,6 @@ int main(int argc, char *argv[])
             logger.logTrb(mb, trb, store.trb(mb, trb), changed);
         });
 
-    directPoller.setPauseCheck([&ctx] { return ctx.serviceBusy(); });
     ui::MainWindow window(ctx);
     QObject::connect(&trbMonitor, &services::TrbMonitor::powerGoodChanged, &window, [&](int mb, int trb, int bits) {
         QStringList bad;
@@ -128,7 +109,7 @@ int main(int argc, char *argv[])
     window.showMaximized();
 
     ioThread.start();
-    QMetaObject::invokeMethod(ctx.monitorLink, &core::Link::start); // TCP tự nối tới Gateway (và nối lại khi mất); cổng COM mở bằng nút
+    QMetaObject::invokeMethod(ctx.monitorLink, &core::Link::start); // TCP tự nối tới ACTL (và nối lại khi mất); cổng COM beam mở bằng nút ở cửa sổ kết nối
     const int rc = app.exec();
     ioThread.quit();
     ioThread.wait();

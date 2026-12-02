@@ -1,7 +1,6 @@
-#include "beam_eth_page.h"
+#include "beam_page.h"
 #include "log_filter.h"
 #include "theme.h"
-#include "../proto/gateway_header_proto.h"
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
@@ -16,7 +15,7 @@
 
 namespace ui {
 
-using namespace proto::beameth;
+using namespace proto::beam;
 using State = core::Transport::State;
 
 namespace {
@@ -31,7 +30,7 @@ QDoubleSpinBox *angleBox()
 }
 }
 
-BeamEthPage::BeamEthPage(const AppContext &ctx, QWidget *parent) : QWidget(parent), m_ctx(ctx)
+BeamPage::BeamPage(const AppContext &ctx, QWidget *parent) : QWidget(parent), m_ctx(ctx)
 {
     // Ba cột ứng với ba mode (byte 10 của MODE = 01, 10, 11); mỗi cột nhập Esp, Beta, Freq, Mode riêng.
     auto *form = new QGroupBox(QStringLiteral("Bản tin beam"));
@@ -68,8 +67,8 @@ BeamEthPage::BeamEthPage(const AppContext &ctx, QWidget *parent) : QWidget(paren
         for (QAbstractSpinBox *b : {static_cast<QAbstractSpinBox *>(m_esp[k]), static_cast<QAbstractSpinBox *>(m_beta[k]),
                                     static_cast<QAbstractSpinBox *>(m_freq[k]), static_cast<QAbstractSpinBox *>(m_modeValue[k])}) {
             b->setMinimumWidth(130);
-            if (auto *d = qobject_cast<QDoubleSpinBox *>(b)) connect(d, &QDoubleSpinBox::valueChanged, this, &BeamEthPage::updatePreview);
-            else connect(static_cast<QSpinBox *>(b), &QSpinBox::valueChanged, this, &BeamEthPage::updatePreview);
+            if (auto *d = qobject_cast<QDoubleSpinBox *>(b)) connect(d, &QDoubleSpinBox::valueChanged, this, &BeamPage::updatePreview);
+            else connect(static_cast<QSpinBox *>(b), &QSpinBox::valueChanged, this, &BeamPage::updatePreview);
         }
     }
 
@@ -84,7 +83,7 @@ BeamEthPage::BeamEthPage(const AppContext &ctx, QWidget *parent) : QWidget(paren
     m_periodic = new QCheckBox(QStringLiteral("Gửi liên tục, chu kỳ"));
     m_periodMs = new QSpinBox;
     m_periodMs->setRange(1, 60000);
-    m_periodMs->setValue(10);
+    m_periodMs->setValue(ctx.settings.beamPeriodMs);
     m_periodMs->setSuffix(QStringLiteral(" ms"));
     m_timer = new QTimer(this);
     m_timer->setTimerType(Qt::PreciseTimer);
@@ -97,16 +96,16 @@ BeamEthPage::BeamEthPage(const AppContext &ctx, QWidget *parent) : QWidget(paren
     m_apply = new QPushButton(QStringLiteral("Áp dụng"));
     m_apply->setToolTip(QStringLiteral("Khi đang gửi liên tục, giá trị sửa chỉ được gửi đi sau khi bấm nút này (sửa nhiều ô rồi áp dụng một lần)."));
     m_apply->setEnabled(false);
-    connect(m_apply, &QPushButton::clicked, this, &BeamEthPage::applyPending);
+    connect(m_apply, &QPushButton::clicked, this, &BeamPage::applyPending);
     sendRow->addWidget(m_send);
     sendRow->addWidget(m_apply);
     sendRow->addWidget(m_periodic);
     sendRow->addWidget(m_periodMs);
     sendRow->addWidget(m_result, 1);
-    connect(m_send, &QPushButton::clicked, this, &BeamEthPage::onSendClicked);
+    connect(m_send, &QPushButton::clicked, this, &BeamPage::onSendClicked);
 
     auto *l = new QVBoxLayout(this);
-    m_hint = new QLabel(QStringLiteral("Chưa kết nối đường giám sát (Ethernet tới Gateway): bấm thẻ kết nối ở góc trên bên trái để nhập IP, cổng và kết nối. Bản tin beam đi chung đường này."));
+    m_hint = new QLabel(QStringLiteral("Chưa mở cổng RS422 COM cho beam: bấm thẻ kết nối ở góc trên bên trái, chọn cổng COM, baud rồi bấm Kết nối. Bản tin beam đi đường này, không qua Ethernet."));
     theme::setRole(m_hint, "muted");
     l->addWidget(m_hint);
     l->addWidget(form);
@@ -115,12 +114,12 @@ BeamEthPage::BeamEthPage(const AppContext &ctx, QWidget *parent) : QWidget(paren
     l->addLayout(sendRow);
     l->addStretch(1);
 
-    connect(ctx.monitorLink, &core::Link::stateChanged, this, &BeamEthPage::showState);   // beam đi chung đường giám sát (Ethernet tới Gateway)
+    connect(ctx.beamLink, &core::Link::stateChanged, this, &BeamPage::showState);   // beam đi đường RS422 COM riêng
     showState(State::Closed);
     updatePreview();
 }
 
-Params BeamEthPage::params() const
+Params BeamPage::params() const
 {
     Params p;
     for (int k = 0; k < kFrameCount; ++k) {
@@ -132,14 +131,14 @@ Params BeamEthPage::params() const
     return p;
 }
 
-void BeamEthPage::updatePreview()
+void BeamPage::updatePreview()
 {
     const QByteArray frame = buildFrame(params());
     m_preview->setText(frame.isEmpty() ? validate(params()) : QString::fromLatin1(frame.toHex(' ').toUpper()));
     updatePending();
 }
 
-void BeamEthPage::updatePending()
+void BeamPage::updatePending()
 {
     if (!m_timer || !m_apply) return;
     const bool running = m_timer->isActive();
@@ -149,7 +148,7 @@ void BeamEthPage::updatePending()
     if (running && pending) m_result->setText(QStringLiteral("Có giá trị chưa áp dụng: bản tin đang gửi vẫn là giá trị cũ. Bấm Áp dụng để đổi."));
 }
 
-void BeamEthPage::applyPending()
+void BeamPage::applyPending()
 {
     const QString error = validate(params());
     if (!error.isEmpty()) { m_result->setText(error); return; }
@@ -160,14 +159,14 @@ void BeamEthPage::applyPending()
                                               .arg(QString::fromLatin1(buildFrame(m_active).toHex(' ').toUpper()))));
 }
 
-void BeamEthPage::showState(State s)
+void BeamPage::showState(State s)
 {
     m_send->setEnabled(s == State::Connected);
     if (s != State::Connected && m_timer->isActive()) stopPeriodic(QStringLiteral("mất kết nối"));
     m_hint->setVisible(s != State::Connected);
 }
 
-void BeamEthPage::onSendClicked()
+void BeamPage::onSendClicked()
 {
     if (!m_periodic->isChecked()) { send(); return; }
     if (m_timer->isActive()) { stopPeriodic(QStringLiteral("người dùng dừng")); return; }
@@ -179,7 +178,7 @@ void BeamEthPage::onSendClicked()
     emit logEvent(tagged(EventKind::Ctrl, QStringLiteral("Beam RDPU: bắt đầu gửi liên tục, chu kỳ %1 ms").arg(m_periodMs->value())));
 }
 
-void BeamEthPage::stopPeriodic(const QString &why)
+void BeamPage::stopPeriodic(const QString &why)
 {
     m_timer->stop();
     m_apply->setEnabled(false);
@@ -188,7 +187,7 @@ void BeamEthPage::stopPeriodic(const QString &why)
     emit logEvent(tagged(EventKind::Ctrl, QStringLiteral("Beam RDPU: dừng gửi liên tục (%1), đã gửi %2 bản tin").arg(why).arg(m_sentCount)));
 }
 
-bool BeamEthPage::send(bool quiet)
+bool BeamPage::send(bool quiet)
 {
     const Params p = quiet ? m_active : params();   // theo chu kỳ: gửi giá trị đã áp dụng, không phải giá trị đang nhập dở
     const QString error = validate(p);
@@ -198,8 +197,8 @@ bool BeamEthPage::send(bool quiet)
         return false;
     }
     core::Request r;
-    r.data = proto::gwhdr::addBeam(buildFrame(p));                      // bản tin độc lập, không có trả lời: gửi xong là xong
-    m_ctx.monitorLink->send(r);
+    r.data = buildFrame(p);                                             // 42 byte nguyên vẹn, không có trả lời: gửi xong là xong
+    m_ctx.beamLink->send(r);
     ++m_sentCount;
     if (quiet) {   // theo chu kỳ: chỉ cập nhật bộ đếm, nhật ký đã ghi lúc bắt đầu và dừng
         m_result->setText(QStringLiteral("Đang gửi liên tục, đã gửi %1 bản tin").arg(m_sentCount));
@@ -213,7 +212,7 @@ bool BeamEthPage::send(bool quiet)
     }
     const QString text = parts.join(QStringLiteral("; "));
     m_result->setText(QStringLiteral("Đã gửi lúc %1: %2").arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")), text));
-    emit logEvent(tagged(EventKind::Ctrl, QStringLiteral("Đã gửi (không chờ ACK): Beam Ethernet, %1 [%2]")
+    emit logEvent(tagged(EventKind::Ctrl, QStringLiteral("Đã gửi (không chờ ACK): Beam RS422, %1 [%2]")
                                               .arg(text, QString::fromLatin1(r.data.toHex(' ').toUpper()))));
     return true;
 }

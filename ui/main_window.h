@@ -39,8 +39,10 @@ private:
     QWidget *buildOverviewPage();
     QWidget *buildLogPanel();
     void showConnBox();
-    void watchLink(core::Link *link, const QString &title, StatusPill *pill, QPushButton *button);
+    void watchLink(core::Link *link, const QString &title, const QString &shortName, StatusPill *pill, QPushButton *button,
+                   core::Transport::State &stateVar, const std::function<void(bool)> &inputsEnabled);
     void toggleTcp();
+    void toggleBeam();
     void showDetail(int mb, int trb);
     void showPsu(int addr);
     void refresh();
@@ -56,10 +58,12 @@ private:
 
     QLineEdit *m_tcpAddress;
     QSpinBox *m_tcpPort;
-    bool m_directMode = false;           // chế độ Debug COM: đường giám sát là cổng COM trực tiếp, không phải Ethernet tới Gateway
-    std::function<void()> m_refreshConn;
     QPushButton *m_tcpButton;
     StatusPill *m_tcpPill;   // thẻ trạng thái đường Ethernet trong popup
+    StatusPill *m_beamPill;  // thẻ trạng thái đường RS422 beam
+    QComboBox *m_beamPort, *m_beamBaud;
+    QPushButton *m_beamButton, *m_beamScan;
+    core::Transport::State m_beamState = core::Transport::State::Closed;
     StatusPill *m_connPill;              // một thẻ cho đường của trang đang mở; bấm để xem đủ 4 đường
     QFrame *m_connPopup;
     QLabel *m_rxErrLabel = nullptr;      // thống kê lỗi nhận, ở cuối cửa sổ thả
