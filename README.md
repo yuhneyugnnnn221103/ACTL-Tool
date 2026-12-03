@@ -15,6 +15,15 @@ Dự kiến thử: **hai luồng Ethernet cùng lúc tới một ACTL** (PC ch�
 
 Code đã biên dịch và chạy test trên Linux với Qt 6.4. Chưa thử trên Windows và chưa thử với ACTL, TRB, PSU, cổng RS422 thật.
 
+## Kiến trúc hệ thống (RDPU / ACTL / PC)
+
+ACTL kết nối với hai thành phần qua **hai đường Ethernet và một đường RS422**:
+
+- **RDPU (phần mềm này)**: **luồng chính**, đại diện mode **Normal**. Một đường Ethernet (giám sát, điều khiển) và đường RS422 (beam 42 byte).
+- **PC (ACTL Tool, nhánh `claude/ecstatic-mayer-ds8syt`)**: **luồng debug**, đại diện mode **Debug**, một đường Ethernet.
+
+PC debug gửi **bản tin mode** cho ACTL (`AB CD 06 00 0D 01 01 Mode 00 CRC E1 E2`, Mode 0 = Normal, 1 = Debug); ACTL dựa vào đó quyết định nhận lệnh điều khiển từ RDPU (Normal) hay từ PC (Debug). Bản tin mode do PC gửi, **RDPU Sim không gửi**; khi ACTL đang ở mode Debug thì lệnh điều khiển từ RDPU Sim có thể bị ACTL bỏ qua.
+
 ## Kết nối
 
 ```
