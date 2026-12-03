@@ -8,6 +8,7 @@
 #include "../services/fpga_ota.h"
 #include "../services/psu_config.h"
 #include "../services/psu_control.h"
+#include "../services/mode_control.h"
 #include "../services/stm_ota.h"
 #include "../services/trb_calib.h"
 #include "../services/trb_config.h"
@@ -30,6 +31,7 @@ struct AppContext {
     services::TrbConfig *trbConfig = nullptr;
     services::TrbCalib *trbCalib = nullptr;
     services::PsuControl *psuControl = nullptr;
+    services::ModeControl *modeControl = nullptr;   // gửi mode Normal / Debug cho ACTL (chọn luồng nhận lệnh điều khiển)
     services::PsuConfig *psuConfig = nullptr;
     services::FpgaOta *fpgaOta = nullptr;
     services::StmOta *stmOta = nullptr;

@@ -17,6 +17,25 @@ Phần mềm PC (Qt 6, C++17, QWidget) giám sát, điều khiển, cấu hình 
 
 Code đã biên dịch và chạy test trên Linux với Qt 6.4, dùng thiết bị giả lập trong test. Chưa thử trên Windows và chưa thử với Gateway, TRB, PSU thật.
 
+## Kiến trúc hệ thống (RDPU / ACTL / PC)
+
+ACTL kết nối với hai thành phần qua **hai đường Ethernet và một đường RS422**:
+
+| Thành phần | Vai trò | Phần mềm |
+|---|---|---|
+| **RDPU** | **Luồng chính**, đại diện mode **Normal** | RDPU Sim (nhánh `claude/rdpu-simulator`): Ethernet giám sát và điều khiển, RS422 gửi beam 42 byte |
+| **PC** | **Luồng debug**, đại diện mode **Debug** | ACTL Tool (nhánh này) |
+
+**Mode ACTL.** PC (debug) gửi bản tin mode cho ACTL; ACTL dựa vào đó để quyết định nhận lệnh điều khiển từ RDPU (Normal) hay từ PC (Debug). Bản tin 13 byte (định nghĩa ở `proto/mode_proto.h`, service `services/mode_control.*`), gửi qua đường Ethernet, không có ACK:
+
+```
+AB CD | 06 | 00 0D | 01 01 | Mode | 00 | CRC16 | E1 E2
+        TYPE  LEN    CMD    0=Normal  dự phòng
+                            1=Debug
+```
+
+TYPE `0x06` đứng ở vị trí byte thiết bị (khung này **không** có DEV + LEN như các lệnh điều khiển khác), LEN = 13 = tổng độ dài cả khung (big-endian). CRC16-CCITT-FALSE, byte cao trước, phủ **Mode và dự phòng** (từ byte ngay sau CMD), không phủ `AB CD`, TYPE, LEN, CMD, cùng quy ước "phần đầu không vào CRC" với các khung khác. Trên giao diện: thanh trên cùng có ô chọn **Mode ACTL** (Normal / Debug), nút **Gửi mode** (có hộp xác nhận) và dòng trạng thái "đã gửi ... lúc ... (không có ACK)". ACTL không phản hồi nên mode hiển thị chỉ là mode đã gửi lần gần nhất, không phải xác nhận từ ACTL. Nút bị tắt khi đang ở Debug COM (nối thẳng thiết bị, không có ACTL).
+
 ## Kết nối
 
 ```

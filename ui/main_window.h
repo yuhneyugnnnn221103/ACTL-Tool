@@ -60,6 +60,9 @@ private:
     std::function<void()> m_refreshConn;
     QPushButton *m_tcpButton;
     StatusPill *m_tcpPill;   // thẻ trạng thái đường Ethernet trong popup
+    QComboBox *m_modeBox = nullptr;      // mode ACTL: Normal / Debug
+    QPushButton *m_modeSend = nullptr;
+    QLabel *m_modeState = nullptr;
     StatusPill *m_connPill;              // một thẻ cho đường của trang đang mở; bấm để xem đủ 4 đường
     QFrame *m_connPopup;
     QLabel *m_rxErrLabel = nullptr;      // thống kê lỗi nhận, ở cuối cửa sổ thả

@@ -23,6 +23,8 @@
 #include <QComboBox>
 #include <QLineEdit>
 #include <QSerialPortInfo>
+#include <QTime>
+#include "../proto/mode_proto.h"
 #include <QSpinBox>
 #include <QDateTime>
 #include <QMessageBox>
@@ -162,6 +164,9 @@ MainWindow::MainWindow(const AppContext &ctx, QWidget *parent)
     connect(directPage, &DirectPage::showPsu, this, &MainWindow::showPsu);
     connect(directPage, &DirectPage::directModeChanged, this, [this, directRow](bool on) {
         m_directMode = on;
+        for (QWidget *w : {static_cast<QWidget *>(m_modeBox), static_cast<QWidget *>(m_modeSend)}) w->setEnabled(!on);   // Debug COM nối thẳng thiết bị, không có ACTL
+        m_modeBox->setToolTip(on ? QStringLiteral("Đang ở Debug COM (không có ACTL): không gửi được mode.")
+                                 : QStringLiteral("Mode ACTL: Normal = luồng chính, ACTL nhận lệnh điều khiển từ RDPU; Debug = ACTL nhận lệnh điều khiển từ PC này."));
         m_tcpState = core::Transport::State::Closed;
         if (m_refreshConn) m_refreshConn();
         m_nav->item(directRow)->setText(on ? QStringLiteral("Debug COM (đang bật)") : QStringLiteral("Debug COM"));
@@ -285,6 +290,38 @@ QWidget *MainWindow::buildTopBar()
     m_connPill->setClickable(true);
     l->addWidget(m_connPill);
     connect(m_connPill, &StatusPill::clicked, this, &MainWindow::showConnPopup);
+
+    // Mode của ACTL: PC này là luồng debug; ACTL dựa vào bản tin mode để chọn nhận lệnh điều khiển từ RDPU (Normal) hay từ PC (Debug).
+    m_modeBox = new QComboBox;
+    m_modeBox->addItem(QStringLiteral("Normal (nhận lệnh từ RDPU)"), int(proto::mode::Normal));
+    m_modeBox->addItem(QStringLiteral("Debug (nhận lệnh từ PC)"), int(proto::mode::Debug));
+    m_modeBox->setToolTip(QStringLiteral("Mode ACTL: Normal = luồng chính, ACTL nhận lệnh điều khiển từ RDPU; Debug = ACTL nhận lệnh điều khiển từ PC này."));
+    m_modeSend = new QPushButton(QStringLiteral("Gửi mode"));
+    theme::setRole(m_modeSend, "secondary");
+    m_modeState = new QLabel(QStringLiteral("chưa gửi"));
+    theme::setRole(m_modeState, "muted");
+    l->addSpacing(12);
+    l->addWidget(new QLabel(QStringLiteral("Mode ACTL")));
+    l->addWidget(m_modeBox);
+    l->addWidget(m_modeSend);
+    l->addWidget(m_modeState);
+    connect(m_modeSend, &QPushButton::clicked, this, [this] {
+        const auto mode = proto::mode::Mode(m_modeBox->currentData().toInt());
+        const QString what = mode == proto::mode::Debug ? QStringLiteral("ACTL sẽ nhận lệnh điều khiển từ PC (luồng Debug), không nhận từ RDPU.")
+                                                         : QStringLiteral("ACTL sẽ nhận lệnh điều khiển từ RDPU (luồng chính), không nhận từ PC.");
+        if (QMessageBox::question(this, QStringLiteral("Chuyển mode ACTL"), QStringLiteral("Gửi mode %1 cho ACTL?\n\n%2").arg(proto::mode::name(mode), what)) != QMessageBox::Yes) return;
+        m_ctx.modeControl->sendMode(mode);
+    });
+    connect(m_ctx.modeControl, &services::ModeControl::modeSent, this, [this](int m, bool sent) {
+        const QString name = proto::mode::name(proto::mode::Mode(m));
+        if (sent) {
+            m_modeState->setText(QStringLiteral("đã gửi %1 lúc %2 (không có ACK)").arg(name, QTime::currentTime().toString(QStringLiteral("HH:mm:ss"))));
+            logEvent(tagged(EventKind::Ctrl, QStringLiteral("Đã gửi mode %1 cho ACTL (không chờ ACK)").arg(name)));
+        } else {
+            m_modeState->setText(QStringLiteral("gửi %1 thất bại").arg(name));
+            logEvent(tagged(EventKind::Err, QStringLiteral("KHÔNG gửi được mode %1, chưa kết nối ACTL").arg(name)));
+        }
+    });
 
     // Cửa sổ thả: mỗi đường một dòng gồm thẻ trạng thái (luôn hiện), ô cấu hình và nút kết nối.
     m_connPopup = new QFrame(this, Qt::Popup);

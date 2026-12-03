@@ -74,6 +74,7 @@ int main(int argc, char *argv[])
     services::AlarmEngine psuAlarms(&psuThresholds, &proto::psumon::table());
     services::PsuMonitor psuMonitor(ctx.monitorLink, &psuStore, &psuAlarms);
     services::PsuControl psuControl(ctx.monitorLink);
+    services::ModeControl modeControl(ctx.monitorLink);
     services::PsuConfig psuConfig(ctx.monitorLink, &psuThresholds, cfg.psuThresholdsFile, cfg.cfgReadTimeoutMs, cfg.cfgWriteGapMs);
     services::LogRecorder logger(cfg.logDir, cfg.logPeriodMs);
     logger.setMaxFileBytes(qint64(cfg.logMaxFileMb) * 1024 * 1024);
@@ -89,6 +90,7 @@ int main(int argc, char *argv[])
     ui::Auth auth(cfg.passwordHash, cfg.lockMinutes);
     ctx.trbControl = &trbControl;
     ctx.psuControl = &psuControl;
+    ctx.modeControl = &modeControl;
     ctx.psuConfig = &psuConfig;
     ctx.trbConfig = &trbConfig;
     logger.setRecording(cfg.logAutoStart);

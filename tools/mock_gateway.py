@@ -527,6 +527,20 @@ class ConfigResponder:
                     self.log(f"  {decode_section(kind, inner)}")
                 del b[:n]
                 continue
+            if b[2] == 6 and not unwrapped:                   # mode ACTL (PC debug): AB CD 06 LEN(2, BE = 13) 01 01 Mode 00 CRC E1 E2
+                if len(b) < 5:
+                    break
+                n = b[3] << 8 | b[4]
+                if n != 13:
+                    del b[0]
+                    continue
+                if len(b) < n:
+                    break
+                ok = b[11] == T1 and b[12] == T2 and b[5:7] == b"\x01\x01" and crc16(bytes(b[7:9])) == (b[9] << 8 | b[10])
+                mode = {0: "Normal", 1: "Debug"}.get(b[7], f"không rõ ({b[7]})")
+                self.log(f"  [TYPE 06, LEN {n}] mode ACTL = {mode} ({'CRC đúng' if ok else 'CRC SAI'}); Normal: nhận lệnh từ RDPU, Debug: nhận lệnh từ PC")
+                del b[:n]
+                continue
             if b[2] in (1, 2, 3) and not unwrapped:           # DEV (01 TRB, 02 PSU, 03 TRSU) + LEN 2 byte big-endian = tổng độ dài khung
                 if len(b) < 5:
                     break
@@ -683,6 +697,13 @@ def cmd_selftest(_args):
     lines = [l for l in lines if "TYPE" not in l]
     check(len(lines) == 1 and "[01] Esp=12.3 Beta=-4.5 Freq=2400 MHz Mode=5" in lines[0] and "[10] Esp=-1.0" in lines[0]
           and "[11] Esp=3276.7 Beta=-3276.8 Freq=65535 MHz Mode=255" in lines[0] and "đúng" in lines[0], "điều khiển beam (giá trị riêng từng mode, CRC từ header)")
+
+    mode_lines = []
+    for m in (1, 0):
+        fr = bytearray(b"\xAB\xCD\x06\x00\x0D\x01\x01" + bytes([m, 0]))
+        fr += crc16(bytes(fr[7:9])).to_bytes(2, "big") + b"\xE1\xE2"
+        ConfigResponder(rng=random.Random(9), log=mode_lines.append).feed(bytes(fr))
+    check(len(mode_lines) == 2 and "Debug" in mode_lines[0] and "Normal" in mode_lines[1] and all("CRC đúng" in l for l in mode_lines), "mode ACTL (TYPE 06): giải mã Normal / Debug, CRC phủ Mode + dự phòng")
 
     print("cấu hình, Calib qua cùng kết nối TCP (có DEV + LEN sau AB CD):")
     r = ConfigResponder(rng=random.Random(2), log=lambda *_: None)

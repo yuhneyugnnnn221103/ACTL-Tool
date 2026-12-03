@@ -19,7 +19,9 @@
 #include "../services/trb_control.h"
 #include "../services/trb_monitor.h"
 #include "../proto/psu_config_proto.h"
+#include "../proto/mode_proto.h"
 #include "../proto/psu_control_proto.h"
+#include "../services/mode_control.h"
 #include "../proto/psu_monitor_proto.h"
 #include "../proto/stm_ota_proto.h"
 #include "../ui/log_filter.h"
@@ -447,6 +449,37 @@ private slots:
         QVERIFY(qAbs(at2(QStringLiteral("TRB.TEMP POWER")) - 130.0) < 1e-9);           // raw 65535 -> -45 + 175
         QVERIFY(qAbs(at2(QStringLiteral("HUMIDITY POWER")) - 100.0 * 32768 / 65535) < 1e-9);
         QCOMPARE(at(QStringLiteral("TRM1.I SEN1")), 0.0);                 // trường khác vẫn là giá trị thô
+    }
+
+    // ---------- Mode ACTL (PC debug -> ACTL) ----------
+    void modeFrameLayoutAndService()
+    {
+        namespace pm = proto::mode;
+        const QByteArray dbg = pm::buildFrame(pm::Debug), nor = pm::buildFrame(pm::Normal);
+        QCOMPARE(dbg.size(), 13);
+        QCOMPARE(dbg.left(8).toHex(), QByteArray("abcd06000d010101"));          // AB CD | 06 | LEN 000D | CMD 0101 | Mode 01
+        QCOMPARE(dbg.mid(8, 1).toHex(), QByteArray("00"));                       // dự phòng
+        QCOMPARE(dbg.right(2).toHex(), QByteArray("e1e2"));
+        QCOMPARE(nor.mid(7, 1).toHex(), QByteArray("00"));                       // Normal = 0
+        QVERIFY(crcOk(dbg, pm::kCrcStart));                                     // CRC phủ Mode + dự phòng
+        QVERIFY(crcOk(nor, pm::kCrcStart));
+        QVERIFY(dbg.mid(9, 2) != nor.mid(9, 2));                                 // CRC phụ thuộc mode
+        QCOMPARE((quint8(dbg.at(3)) << 8 | quint8(dbg.at(4))), dbg.size());      // LEN = tổng độ dài
+        QVERIFY(proto::gwhdr::strip(dbg).isEmpty());                             // TYPE 06 không phải DEV 01..03, không bị nhận nhầm
+        QCOMPARE(int(ui::classifyFrame(dbg).group), int(ui::LogSystem));         // hiện ở mọi trang trong khung hex
+
+        Rig rig("monitor");
+        rig.link.start();
+        services::ModeControl mc(&rig.link);
+        QSignalSpy sent(&mc, &services::ModeControl::modeSent);
+        QVERIFY(!mc.hasSent());
+        mc.sendMode(pm::Debug);
+        QVERIFY(sent.wait(1000));
+        QCOMPARE(sent.last().at(0).toInt(), int(pm::Debug));
+        QVERIFY(sent.last().at(1).toBool());
+        QVERIFY(mc.hasSent());
+        QCOMPARE(int(mc.lastSent()), int(pm::Debug));
+        QCOMPARE(rig.transport->written.last(), dbg);                            // gửi nguyên khung, không chèn DEV + LEN nữa
     }
 
     // ---------- Beam Ethernet ----------
