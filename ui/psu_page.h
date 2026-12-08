@@ -3,6 +3,8 @@
 #include <QWidget>
 
 class QCheckBox;
+class QDialog;
+class QFrame;
 class QLabel;
 class QPushButton;
 class QTableWidget;
@@ -24,6 +26,8 @@ private:
     QWidget *buildMonitor();
     QWidget *buildControl();
     void sendControl();
+    void showTripDetail(int cat);   // cat = nhóm trip; kNumTripCategories = bit chưa gán
+    void fillTripDetail();
 
     AppContext m_ctx;
     int m_addr;
@@ -32,7 +36,12 @@ private:
     QLabel *m_status;
     QTableWidget *m_cluster, *m_supply;
     QList<QLabel *> m_rtc;
-    QList<BitCells *> m_trip;
+    QList<QFrame *> m_tripChips;                 // chỉ thị theo nhóm trip (TripChip)
+    QFrame *m_otherChip = nullptr;               // bit set chưa gán ý nghĩa
+    QDialog *m_tripDialog = nullptr;
+    QLabel *m_tripHead = nullptr;
+    QTableWidget *m_tripTable = nullptr;
+    int m_tripCat = 0;
     QList<QCheckBox *> m_cluster4;
     QCheckBox *m_clearTrip;
     QList<QLabel *> m_safe, m_en, m_ft, m_tripCount, m_cause;   // theo cụm DCM 1..4 (cause: trip gần nhất)

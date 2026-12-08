@@ -201,6 +201,45 @@ QString tripBitName(int i, int bit)
     }
 }
 
+QString tripCategoryName(int cat)
+{
+    if (cat >= CatCluster1 && cat <= CatCluster4) return QStringLiteral("Cụm %1").arg(cat + 1);
+    if (cat >= CatIna1 && cat <= CatIna4) return QStringLiteral("INA%1").arg(cat - CatIna1 + 1);
+    return cat == CatSystem ? QStringLiteral("Hệ thống") : QString();
+}
+
+QList<TripBit> tripCategoryBits(int cat)
+{
+    QList<int> bytes;
+    if (cat >= CatCluster1 && cat <= CatCluster4) bytes = {2 * cat, 9 + 2 * cat};     // DCM MAX (TRIP1/3/5/7) rồi DCM MIN (TRIP10/12/14/16)
+    else if (cat >= CatIna1 && cat <= CatIna4) bytes = {18 + (cat - CatIna1)};         // TRIP19..22
+    else if (cat == CatSystem) bytes = {30};                                           // TRIP31
+    QList<TripBit> out;
+    for (int b : bytes)
+        for (int bit = 0; bit < 8; ++bit) {
+            const QString n = tripBitName(b, bit);
+            if (!n.isEmpty()) out.append({b, bit, n});
+        }
+    return out;
+}
+
+int tripCategoryActive(const QList<double> &values, int cat)
+{
+    int n = 0;
+    for (const TripBit &t : tripCategoryBits(cat)) n += int(values.at(kIdxTrip0 + t.byte)) >> t.bit & 1;
+    return n;
+}
+
+QList<TripBit> tripUnassignedSet(const QList<double> &values)
+{
+    QList<TripBit> out;
+    for (int i = 0; i < kNumTrip; ++i)
+        for (int bit = 0; bit < 8; ++bit)
+            if ((int(values.at(kIdxTrip0 + i)) >> bit & 1) && tripBitName(i, bit).isEmpty())
+                out.append({i, bit, QStringLiteral("TRIP%1 bit %2 (chưa gán ý nghĩa)").arg(i + 1).arg(bit)});
+    return out;
+}
+
 QString causeText(int id)
 {
     if (id == 0xFF) return QStringLiteral("chưa có");

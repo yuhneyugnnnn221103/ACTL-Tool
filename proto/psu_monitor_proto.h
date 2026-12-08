@@ -63,6 +63,13 @@ QSet<int> offClusterFields(const QList<double> &values);   // chỉ số các tr
            // "BOOT", "OFF", ...
 QString tripName(int i);                    // i = 0..30 (TRIP1..31): ý nghĩa cả byte; rỗng nếu chưa dùng
 QString tripBitName(int i, int bit);        // rỗng nếu bit chưa dùng
+// Nhóm trip để giám sát (giao diện): Cụm 1..4 (DCM MAX + MIN + FT của cụm), INA1..4, Hệ thống (TRIP31). Chỉ gồm các bit có ý nghĩa, không có bit dự phòng.
+enum TripCategory { CatCluster1, CatCluster2, CatCluster3, CatCluster4, CatIna1, CatIna2, CatIna3, CatIna4, CatSystem, kNumTripCategories };
+struct TripBit { int byte; int bit; QString name; };   // byte 0..30 (TRIPn = byte + 1)
+QString tripCategoryName(int cat);
+QList<TripBit> tripCategoryBits(int cat);                          // các bit có ý nghĩa của nhóm, theo thứ tự byte
+int tripCategoryActive(const QList<double> &values, int cat);      // số bit đang set trong nhóm
+QList<TripBit> tripUnassignedSet(const QList<double> &values);     // bit đang set nhưng chưa gán ý nghĩa (nên không thuộc nhóm nào)
 QString causeText(int id);                  // id = (byte - 228) * 8 + bit; 0xFF = chưa có
 QString lastCmdText(int cmd);               // 01 điều khiển, 04 ghi cấu hình
 QString lastResultText(int result);         // 0 OK, 2 bật bị từ chối, 3 Flash lỗi, 4 hoãn
