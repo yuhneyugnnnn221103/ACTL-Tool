@@ -120,6 +120,16 @@ int main(int argc, char *argv[])
         window.logEvent(ui::tagged(raised ? ui::EventKind::Warn : ui::EventKind::Ok, QStringLiteral("MB%1 / TRB%2: %3").arg(mb + 1).arg(trb + 1).arg(t)),
                         ui::LogTrbMonitor, mb, trb);
     });
+    QObject::connect(&psuMonitor, &services::PsuMonitor::tripDetected, &window, [&](int, const QString &text) {
+        window.logEvent(ui::tagged(ui::EventKind::Trip, text), ui::LogPsuMonitor);   // ghi cả 31 trip byte, trước khi người vận hành gửi ClearTrip
+    });
+    QObject::connect(&psuMonitor, &services::PsuMonitor::psuReset, &window, [&](int addr) {
+        window.logEvent(ui::tagged(ui::EventKind::Warn, QStringLiteral("PSU %1: uptime giảm, PSU vừa reset (bộ đếm về 0)").arg(proto::psuaddr::displayNo(addr))), ui::LogPsuMonitor);
+    });
+    QObject::connect(&psuMonitor, &services::PsuMonitor::protocolMismatch, &window, [&](int addr, int rev) {
+        window.logEvent(ui::tagged(ui::EventKind::Err, QStringLiteral("PSU %1: phiên bản giao thức bản tin giám sát = %2, cần %3: không giải mã (nạp lại firmware PSU hoặc dùng bản PC phù hợp)")
+                                                          .arg(proto::psuaddr::displayNo(addr)).arg(rev).arg(proto::psumon::kProtoRev)), ui::LogPsuMonitor);
+    });
     QObject::connect(&psuAlarms, &services::AlarmEngine::alarmEvent, &window, [&](int addr, int, const QString &t, bool raised) {
         window.logEvent(ui::tagged(raised ? ui::EventKind::Warn : ui::EventKind::Ok, QStringLiteral("PSU %1: %2").arg(proto::psuaddr::displayNo(addr)).arg(t)),
                         ui::LogPsuMonitor);

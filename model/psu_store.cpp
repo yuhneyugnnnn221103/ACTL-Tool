@@ -60,6 +60,14 @@ void PsuStore::updatePsu(int addr, const QList<double> &values, const QByteArray
 {
     if (!contains(addr)) return;
     PsuState &s = m_psus[addr - m_firstAddr];
+    namespace pm = proto::psumon;
+    const bool first = s.frames == 0 || s.values.size() != values.size();
+    const bool reset = !first && values.at(pm::kIdxUptime) < s.values.at(pm::kIdxUptime);   // uptime giảm = PSU vừa reset: mọi bộ đếm về 0
+    if (first || reset) {
+        s.rxBadCrcBase = quint32(values.at(pm::kIdxRxBadCrc));
+        s.txSkippedBase = quint32(values.at(pm::kIdxTxSkipped));
+        for (int c = 0; c < pm::kNumCluster; ++c) s.ackTripCount[c] = int(values.at(pm::kIdxTripCount(c)));
+    }
     s.values = values;
     s.raw = raw;
     s.alarms = alarms;
@@ -67,6 +75,38 @@ void PsuStore::updatePsu(int addr, const QList<double> &values, const QByteArray
     ++s.frames;
     s.noReply = false;                          // có bản tin thật: hết sự cố
     setStatus(addr, status);
+}
+
+int PsuStore::rxBadCrcDelta(int addr) const
+{
+    const PsuState &s = psu(addr);
+    return s.frames ? int((quint32(s.values.at(proto::psumon::kIdxRxBadCrc)) - s.rxBadCrcBase) & 0xFFFF) : 0;
+}
+
+int PsuStore::txSkippedDelta(int addr) const
+{
+    const PsuState &s = psu(addr);
+    return s.frames ? int((quint32(s.values.at(proto::psumon::kIdxTxSkipped)) - s.txSkippedBase) & 0xFFFF) : 0;
+}
+
+bool PsuStore::tripUnacked(int addr, int cluster) const
+{
+    const PsuState &s = psu(addr);
+    return s.frames && int(s.values.at(proto::psumon::kIdxTripCount(cluster))) != s.ackTripCount[cluster];
+}
+
+bool PsuStore::anyTripUnacked(int addr) const
+{
+    for (int c = 0; c < proto::psumon::kNumCluster; ++c) if (tripUnacked(addr, c)) return true;
+    return false;
+}
+
+void PsuStore::acknowledgeTrips(int addr)
+{
+    if (!contains(addr)) return;
+    PsuState &s = m_psus[addr - m_firstAddr];
+    if (!s.frames) return;
+    for (int c = 0; c < proto::psumon::kNumCluster; ++c) s.ackTripCount[c] = int(s.values.at(proto::psumon::kIdxTripCount(c)));
 }
 
 void PsuStore::markStale(qint64 nowMs, int staleMs)

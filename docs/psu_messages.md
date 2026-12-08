@@ -49,7 +49,9 @@ Firmware PSU **không tự phát**: chỉ trả lời, và trả ra đúng cổn
 
 ## 2. Giám sát `81 81` (310 byte)
 
-Bố cục: `[AB CD][81 81][Addr][CỤM 1..4: 4 x 48 B][SUPPLY 24 B][RTC 7 B][TRIP 10 B][Mở rộng firmware 24 B][CRC 2 B][E1 E2]`
+Bố cục: `[AB CD][81 81][Addr][CỤM 1..4: 4 x 48 B][SUPPLY 24 B][RTC 7 B][TRIP 31 B][PWR_EN/FT 1 B][Từng cụm 4 x 4 B][Slot, lệnh cuối, bộ đếm, uptime, PROTO_REV][Dự phòng 16 B][CRC 2 B][E1 E2]`
+
+**Bản tin PROTO_REV 2** (nguồn chuẩn: `PC_MONITOR_GUIDE`, `PSU_Message_Spec_newTripCodeMonitor_v4`): chỉ đổi nội dung từ byte 229 (đếm từ 1; hướng dẫn gốc đếm từ 0, nên nhỏ hơn 1). Khung vẫn 310 byte, CRC vẫn từ byte 5 đến 306. Offset cũ (từ byte 239) không còn đúng; app **từ chối giải mã** khi PROTO_REV (byte 290) khác 2.
 
 | Byte | Đoạn | Nội dung |
 |---|---|---|
@@ -62,9 +64,9 @@ Bố cục: `[AB CD][81 81][Addr][CỤM 1..4: 4 x 48 B][SUPPLY 24 B][RTC 7 B][TR
 | 150-197 | Cụm 4 | Cộng thêm 144 |
 | 198-221 | Supply | 8 giá trị x 3 byte |
 | 222-228 | RTC | 7 byte, mỗi trường 1 byte |
-| 229-238 | Trip | 10 trip code, mỗi cái 1 byte |
-| 239-262 | Mở rộng firmware | 24 byte (xem 2.5): ACTL chỉ dùng 4 trạng thái an toàn, 4 cờ EN, 4 bộ đếm trip (theo cụm) và slot; còn lại dự phòng (kể cả byte 252-255, trước đây là version u32, nay `00`) |
-| 263-306 | Dự phòng | 44 byte |
+| 229-259 | Trip | 31 trip byte (TRIPn = byte 228 + n), mục 2.4 |
+| 260-290 | Trạng thái firmware | PWR_EN/FT, từng cụm (safe_state, trip_count, nguyên nhân), slot, lệnh cuối, bộ đếm, uptime, PROTO_REV; mục 2.5 |
+| 291-306 | Dự phòng | 16 byte (`00`) |
 | 307-308 | CRC | CRC16 từ byte 5 (địa chỉ) đến byte 306 |
 | 309-310 | Đuôi | `E1 E2` |
 
@@ -122,49 +124,41 @@ Supply lấy từ 4 INA228: INA1 = `I_DCM`/`V_DCM`, INA2 = `I_5V`/`V_5V`, INA3 =
 | 227 | 1 | RTC.SECOND | Giây |
 | 228 | 1 | RTC.MS | Mili giây |
 
-### 2.4 Trip code (byte 229-238)
+### 2.4 Trip code (31 byte, byte 229-259)
 
-Mỗi trip code là một byte. Bảng bit dưới đây là **TẠM THỜI** theo firmware (chờ bảng chính thức); giao diện hiện ý nghĩa từng bit ở tooltip:
+Mọi trip đều **latch**: cụm vào TRIPPED, PWR_EN cắt, giữ tới khi PC gửi ClearTrip (chưa có tự phục hồi, chưa phân loại cắt/cảnh báo). Bit của phần cứng chưa có (cụm 2..4, AMC, XDP, INA4, Supply) luôn 0. Giao diện hiện từng byte thành 8 ô bit T1..T31 và ý nghĩa từng bit ở tooltip.
 
 | Byte | Ý nghĩa |
 |---|---|
-| TRIP1 | bit k = giá trị Supply k vượt **MAX** (k: 0 `I_DCM`, 1 `V_DCM`, 2 `I_5V`, 3 `V_5V`, 4 `I_3V3_1`, 5 `V_3V3_1`, 6 `I_3V3_2`, 7 `V_3V3_2`) |
-| TRIP2 | bit k = giá trị Supply k dưới **MIN** |
-| TRIP3 | bit c = INA c+1 báo SHNTOL/POL (quá dòng/công suất); bit 4+c = SHNTUL |
-| TRIP4 | bit c = BUSOL (quá áp bus); bit 4+c = BUSUL (sụt áp bus) |
-| TRIP5 | bit c = TMPOL (quá nhiệt INA); bit 4+c = chân FT của DCM c+1 |
-| TRIP6 | bit0 mất liên lạc I²C; bit1 cắt do ALERT nhưng không xác nhận nguyên nhân; bit2 dự phòng (firmware đã bỏ LOCKOUT); bit3 cấu hình INA không hợp lệ |
-| TRIP7..10 | 0 |
+| TRIP1/3/5/7 (229/231/233/235) | DCM **MAX** cụm 1/2/3/4: bit 0..2 = I_OUT_ADC1..3 vượt MAX, bit 3..5 = TEMP_ADC1..3 vượt MAX, **bit 6 = FT**, bit 7 dự phòng |
+| TRIP10/12/14/16 (238/240/242/244) | DCM **MIN** cụm 1..4: bit 0..5 như trên (dưới MIN), bit 6..7 = 0 |
+| TRIP2/4/6/8, TRIP9, TRIP11/13/15/17, TRIP18 | AMC/XDP, Supply: chưa dùng (00) |
+| TRIP19..22 (247..250) | INA1..4: bit0 TMPOL, bit1 SHNTOL, bit2 SHNTUL, bit3 BUSOL, bit4 BUSUL (không còn POL) |
+| TRIP23..30 (251..258) | XDP1..4: chưa dùng (00) |
+| TRIP31 (259) | bit0 cấu hình INA sai; bit1..4 không đọc được INA1..4 (đã gán, **firmware chưa phát sinh**); bit5 mất I²C; bit6 ALERT cắt nhưng không rõ nguyên nhân |
 
-Trip code **latch** cho tới khi nhận Clear trip (không tự xóa khi giá trị trở lại bình thường).
+**Mã nguyên nhân** `id = (byte − 228) × 8 + bit` với byte đếm từ 0 (0..247; app dựng bảng id → chuỗi từ bảng trên, `proto::psumon::causeText`). Ví dụ: I_OUT_ADC1 vượt MAX cụm 1 = 0; FT cụm 1 = 6; I_OUT_ADC1 dưới MIN cụm 1 = 72; INA1 SHNTOL = 145; INA3 BUSOL = 163; ALERT không rõ = 246. Là bit có id nhỏ nhất đang set của cụm khi trip được phân loại (~100 ms sau lúc cắt), **không** phải bit xảy ra sớm nhất; một lần trip có thể set nhiều bit nên app hiển thị mọi bit đang set trong 31 byte.
 
-| Byte | Dài | Tên trường | Nhãn giao diện |
+### 2.5 Trạng thái firmware (byte 260-290, đếm từ 1)
+
+| Byte | Dài | Tên trường | Ý nghĩa |
 |---|---|---|---|
-| 229 | 1 | TRIP1 | Trip code 1 |
-| 230 | 1 | TRIP2 | Trip code 2 |
-| 231 | 1 | TRIP3 | Trip code 3 |
-| 232 | 1 | TRIP4 | Trip code 4 |
-| 233 | 1 | TRIP5 | Trip code 5 |
-| 234 | 1 | TRIP6 | Trip code 6 |
-| 235 | 1 | TRIP7 | Trip code 7 |
-| 236 | 1 | TRIP8 | Trip code 8 |
-| 237 | 1 | TRIP9 | Trip code 9 |
-| 238 | 1 | TRIP10 | Trip code 10 |
+| 260 | 1 | `FW.PWR_EN_FT` | bit 0..3 = PWR_EN cụm 1..4; bit 4..7 = FT cụm 1..4 (mức **tức thời**, không latch; bản latch là bit 6 của TRIP1/3/5/7) |
+| 261 / 265 / 269 / 273 | 1 | `FW.SAFE_STATE1..4` | 0 BOOT, 1 OFF, 2 ARMING, 3 ON, 4 TRIPPED |
+| 262-263 / 266-267 / 270-271 / 274-275 | 2 | `FW.TRIP_COUNT1..4` | u16, **tổng** số lần trip từ lúc reset, tràn quay vòng. ClearTrip **không** xóa |
+| 264 / 268 / 272 / 276 | 1 | `FW.CAUSE1..4` | mã nguyên nhân lần trip gần nhất của cụm (FF = chưa có); ClearTrip không xóa |
+| 277 | 1 | `FW.SLOT` | slot đang chạy `A` (app) |
+| 278 | 1 | `FW.LAST_CMD` | lệnh cuối: 01 điều khiển, 04 ghi cấu hình |
+| 279 | 1 | `FW.LAST_RESULT` | 0 OK, 2 bật bị từ chối (cụm đang TRIPPED), 3 Flash lỗi, 4 hoãn |
+| 280-281 | 2 | `FW.CMD_COUNT` | bộ đếm lệnh (u16) |
+| 282-283 | 2 | `FW.RX_BADCRC` | u16; chỉ xem theo độ tăng |
+| 284-285 | 2 | `FW.TX_SKIPPED` | u16, đã gộp tx_error + tx_stuck; chỉ xem theo độ tăng |
+| 286-289 | 4 | `FW.UPTIME` | giây (u32); **giảm = PSU vừa reset** (mọi bộ đếm về 0, nguyên nhân = FF) |
+| 290 | 1 | `FW.PROTO_REV` | phiên bản giao thức = 2 |
 
-### 2.5 Mở rộng firmware (byte 239-262)
+Đã **bỏ** so với bản cũ: PWR_EN riêng từng byte, các bộ đếm rx_frames, rx_badaddr, rx_uart_err, rx_overrun, tx_sent, tx_error, tx_stuck, 4 byte version u32.
 
-Vùng dự phòng 24 byte được firmware APSU dùng làm vùng mở rộng. Offset tính từ byte 239:
-
-| Offset | Byte | Dài | Tên trường | Ý nghĩa |
-|---|---|---|---|---|
-| +0..+2 | 239-241 | 3 x 1 | `FW.SAFE_STATE1`, `FW.EN1`, `FW.TRIP_COUNT1` | Cụm 1: trạng thái an toàn (0 BOOT, 1 OFF, 2 ARMING, 3 ON, 4 TRIPPED; LOCKOUT đã bỏ), PWR_EN (1/0), số lần trip liên tiếp |
-| +3..+5 | 242-244 | 3 x 1 | `FW.SAFE_STATE2`, `FW.EN2`, `FW.TRIP_COUNT2` | Cụm 2 (cùng 3 byte) |
-| +6..+8 | 245-247 | 3 x 1 | `FW.SAFE_STATE3`, `FW.EN3`, `FW.TRIP_COUNT3` | Cụm 3 |
-| +9..+11 | 248-250 | 3 x 1 | `FW.SAFE_STATE4`, `FW.EN4`, `FW.TRIP_COUNT4` | Cụm 4 |
-| +12 | 251 | 1 | `FW.SLOT` | Slot đang chạy `A` (app) |
-| +17..+23 | 256-262 | 7 | | 0 (dự phòng) |
-
-Giao diện hiện các giá trị này ở khung "Trạng thái PSU" (cột phải) trên trang PSU. Trạng thái **TRIPPED** ảnh hưởng tới điều khiển (mục 3).
+Trang PSU hiện các giá trị này ở cột phải: "Trạng thái PSU" (an toàn, chân EN, FT, số trip theo cụm), "Trip gần nhất" (nguyên nhân từng cụm, đánh dấu MỚI nếu chưa xác nhận) và "Lệnh và liên lạc" (lệnh cuối, kết quả, số lệnh, rx_badcrc / tx_skipped kèm độ tăng, uptime, giao thức). Trạng thái **TRIPPED** ảnh hưởng tới điều khiển (mục 3): lệnh bật cụm đang TRIPPED bị PSU bỏ qua (không ACK, `FW.LAST_RESULT` = 2).
 
 ### 2.5a Khung rỗng (X) và quá hạn (?)
 
@@ -172,7 +166,7 @@ Như TRB: PSU không phản hồi thì Gateway thay bằng **khung rỗng** 310 
 
 ### 2.5b Trạng thái từng cụm trên trang tổng quan
 
-Mỗi cụm DCM (và ô Supply) có trạng thái riêng, dựa vào 3 byte theo cụm của vùng mở rộng:
+Mỗi cụm DCM (và ô Supply) có trạng thái riêng, dựa vào `safe_state` và PWR_EN của cụm (byte 260-261):
 
 | Điều kiện của cụm | Hiện |
 |---|---|
@@ -183,11 +177,15 @@ Mỗi cụm DCM (và ô Supply) có trạng thái riêng, dựa vào 3 byte theo
 
 - Ô **Supply** luôn so ngưỡng, không phụ thuộc EN.
 - Ô tên PSU là **Trip** khi có một cụm TRIPPED hoặc có trip code khác 0, còn lại theo cảnh báo của các cụm đang bật và Supply.
-- Trip theo cụm tạm lấy từ `safe_state` vì bảng trip code chưa chuẩn; khi có trip code theo từng cụm thì xác định cụm lỗi qua trip code.
+- Trip theo cụm lấy từ `safe_state`; nguyên nhân chi tiết (bit trip, mã nguyên nhân) xem ở trang PSU.
 
 ### 2.6 Cách app xử lý
 
-- **Trip:** có bất kỳ trip code nào khác 0 thì PSU ở trạng thái Trip (ưu tiên hơn Quá ngưỡng). Trip chưa gán được cho từng cụm.
+- **Trip:** có bất kỳ trong 31 trip byte khác 0, hoặc một cụm ở TRIPPED, thì PSU ở trạng thái Trip (ưu tiên hơn Quá ngưỡng).
+- **Phát hiện trip mới** (`PsuMonitor::detectTrips`): so `trip_count` của từng cụm giữa hai bản tin (so **khác nhau**, không phải lớn hơn, vì u16 quay vòng). Khi đổi, ghi sự kiện `[TRIP]` (thời điểm PC nhận, vì PSU không gửi thời gian trip), cụm, nguyên nhân, mã và **cả 31 trip byte**, nên log có đủ trước khi người vận hành ClearTrip. Nếu tăng ≥ 2 giữa hai lần đọc thì ghi thêm "MẤT ≥ n−1 lần trip" (chỉ có nguyên nhân của lần cuối). Lần đầu thấy PSU không tính là trip mới (trip_count là lịch sử từ lúc reset); uptime giảm thì báo PSU reset và lấy lại mốc, không báo trip.
+- **Xác nhận trip phía giao diện:** trip_count của cụm khác giá trị đã xác nhận thì trang PSU hiện cảnh báo (đánh dấu MỚI cạnh nguyên nhân, thanh đỏ, và dòng trong tooltip ô cụm ở tổng quan) cho tới khi bấm "Xác nhận trip"; việc này độc lập với ClearTrip gửi tới PSU.
+- **Phiên bản giao thức:** PROTO_REV (byte 290) khác 2 thì từ chối giải mã bản tin đó (tính là khung lỗi, không đụng dữ liệu đang có) và ghi sự kiện `[ERR]` một lần cho mỗi giá trị lạ.
+- **Sức khỏe liên lạc:** rx_badcrc, tx_skipped chỉ hiển thị theo độ tăng từ lúc thấy PSU hoặc từ lần reset gần nhất.
 - **Quá ngưỡng:** giá trị nào có ngưỡng trong cấu hình (xem mục 4.4) được so với ngưỡng đã lưu phía app; vượt thì PSU ở trạng thái Quá ngưỡng. Các giá trị PEAK, VALLEY, RMS, nhiệt độ FET/XDP, RTC, trip và vùng firmware chỉ hiển thị, không so sánh. Giá trị `0` ở một cận ngưỡng nghĩa là **tắt cận đó** (không so phía đó).
 - **Mất kết nối:** quá `system/staleMs` (mặc định 3000 ms) không có khung mới thì PSU bị đánh dấu mất kết nối (hiện `?`), số liệu cuối vẫn được giữ.
 - **Địa chỉ ngoài dải:** khung có địa chỉ không thuộc `psu/firstAddrRaw` đến `psu/firstAddrRaw + psu/count - 1` bị bỏ và đếm là "địa chỉ sai".
@@ -471,5 +469,5 @@ Cần mật khẩu kỹ sư để nạp; mọi cụm DCM phải OFF mới vào �
 
 - CRC tính từ byte địa chỉ (ngay sau CMD), giống TRB. Firmware có macro `PSU_CRC_INCLUDE_CMD`: đặt `0` để khớp (CRC không gồm CMD); app dùng `crcStart = 4` cho mọi khung PSU và STM32.
 - RTC và 4 cụm DCM: firmware chưa có nguồn dữ liệu nên gửi `00`; giao diện vẫn hiện (toàn 0).
-- Bảng trip code là tạm thời (mục 2.4).
+- Chưa có: công thức quy đổi giá trị thô; ACK cho lệnh điều khiển.
 - Cổng nào là đường Gateway/dự phòng của PSU chưa chốt (firmware hiện nhận mọi lệnh ở cả 3 cổng).

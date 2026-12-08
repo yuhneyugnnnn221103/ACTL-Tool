@@ -52,20 +52,25 @@ static FieldTable build()
         if (d.name[0] == 'I') t.setSigned(t.size() - 1);                   // dòng có dấu, áp không dấu
     }
     for (const char *n : kRtc) add(QStringLiteral("RTC.") + n, 1, QStringLiteral("RTC"));
-    for (int i = 1; i <= kNumTrip; ++i) add(QStringLiteral("TRIP%1").arg(i), 1, QStringLiteral("Trip"));
-    // Mở rộng firmware (24 byte, byte 239..262): app chỉ dùng 13 trường (từng cụm 3 byte, slot), các byte còn lại là dự phòng và bỏ qua.
+    for (int i = 1; i <= kNumTrip; ++i) add(QStringLiteral("TRIP%1").arg(i), 1, QStringLiteral("Trip"));   // byte 228..258
+    // Từ byte 259 (bản tin PROTO_REV 2): PWR_EN/FT, từng cụm (safe_state, trip_count u16, nguyên nhân), slot, lệnh cuối, bộ đếm, uptime, phiên bản giao thức.
     const QString fw = QStringLiteral("Firmware");
-    const int ext = off;
-    auto at = [&](const QString &name, int rel, int size) { t.add(name, ext + rel, size, 1.0, {}, fw); };
+    auto fwAdd = [&](const QString &name, int size) { t.add(name, off, size, 1.0, {}, fw); off += size; };
+    fwAdd(QStringLiteral("FW.PWR_EN_FT"), 1);
     for (int c = 1; c <= kNumCluster; ++c) {
-        const int rel = (c - 1) * kFwPerCluster;
-        at(QStringLiteral("FW.SAFE_STATE%1").arg(c), rel, 1);
-        at(QStringLiteral("FW.EN%1").arg(c), rel + 1, 1);
-        at(QStringLiteral("FW.TRIP_COUNT%1").arg(c), rel + 2, 1);
+        fwAdd(QStringLiteral("FW.SAFE_STATE%1").arg(c), 1);
+        fwAdd(QStringLiteral("FW.TRIP_COUNT%1").arg(c), 2);
+        fwAdd(QStringLiteral("FW.CAUSE%1").arg(c), 1);
     }
-    at(QStringLiteral("FW.SLOT"), 12, 1);
-    off = ext + 22;
-    Q_ASSERT(t.size() == kNumFields && off == 260);   // trường cuối kết thúc ở byte 260; byte 263..306 dự phòng rồi CRC, E1 E2
+    fwAdd(QStringLiteral("FW.SLOT"), 1);
+    fwAdd(QStringLiteral("FW.LAST_CMD"), 1);
+    fwAdd(QStringLiteral("FW.LAST_RESULT"), 1);
+    fwAdd(QStringLiteral("FW.CMD_COUNT"), 2);
+    fwAdd(QStringLiteral("FW.RX_BADCRC"), 2);
+    fwAdd(QStringLiteral("FW.TX_SKIPPED"), 2);
+    fwAdd(QStringLiteral("FW.UPTIME"), 4);
+    fwAdd(QStringLiteral("FW.PROTO_REV"), 1);
+    Q_ASSERT(t.size() == kNumFields && off == 290);   // byte 290..305 dự phòng, rồi CRC (306-307), E1 E2
     return t;
 }
 
@@ -106,7 +111,7 @@ bool clusterTripped(const QList<double> &values, int c)
 
 bool clusterOff(const QList<double> &values, int c)
 {
-    return !(int(values.at(kIdxEn(c))) & 1) && !clusterTripped(values, c);
+    return !enOn(values, c) && !clusterTripped(values, c);
 }
 
 QSet<int> offClusterFields(const QList<double> &values)
@@ -134,29 +139,88 @@ QString safeStateText(int state)
 
 double supplyShown(double raw) { return std::floor(raw / 16.0); }
 
-// Bảng trip TẠM THỜI theo firmware (chờ bảng chính thức): Trip 1-2 Supply vượt MAX / dưới MIN, 3 INA SHNT, 4 INA BUS, 5 nhiệt INA và chân FT của DCM, 6 hệ thống.
+// Bảng trip (31 byte, TRIPn = byte 227 + n). Bit của phần cứng chưa có luôn 0.
+//   TRIP1/3/5/7:   DCM MAX cụm 1..4: bit 0..2 I_OUT_ADC1..3 vượt MAX, bit 3..5 TEMP_ADC1..3 vượt MAX, bit 6 FT, bit 7 dự phòng
+//   TRIP10/12/14/16: DCM MIN cụm 1..4: bit 0..5 như trên (dưới MIN)
+//   TRIP19..22:    INA1..4: bit0 TMPOL, bit1 SHNTOL, bit2 SHNTUL, bit3 BUSOL, bit4 BUSUL
+//   TRIP31:        bit0 cấu hình INA sai; bit1..4 không đọc được INA1..4 (firmware chưa phát sinh); bit5 mất I2C; bit6 ALERT cắt nhưng không rõ nguyên nhân
+//   TRIP2/4/6/8, 9, 11/13/15/17, 18 (AMC/XDP, Supply) và TRIP23..30 (XDP1..4): chưa dùng (00)
+namespace {
+enum TripGroup { None, DcmMax, DcmMin, Ina, Sys };
+struct TripSlot { TripGroup group; int index; };   // index: cụm (DcmMax/DcmMin) hoặc INA (0..3)
+TripSlot tripSlot(int i)
+{
+    if (i == 0 || i == 2 || i == 4 || i == 6) return {DcmMax, i / 2};
+    if (i == 9 || i == 11 || i == 13 || i == 15) return {DcmMin, (i - 9) / 2};
+    if (i >= 18 && i <= 21) return {Ina, i - 18};
+    if (i == 30) return {Sys, 0};
+    return {None, 0};
+}
+}
+
 QString tripName(int i)
 {
-    static const char *const kNames[kNumTrip] = {"Supply vượt MAX", "Supply dưới MIN", "INA quá dòng/công suất", "INA điện áp bus",
-                                                 "INA nhiệt / DCM FT", "Hệ thống", "Dự phòng", "Dự phòng", "Dự phòng", "Dự phòng"};
-    return i >= 0 && i < kNumTrip ? QString::fromUtf8(kNames[i]) : QString();
+    const TripSlot t = i >= 0 && i < kNumTrip ? tripSlot(i) : TripSlot{None, 0};
+    switch (t.group) {
+    case DcmMax: return QStringLiteral("DCM cụm %1 vượt MAX").arg(t.index + 1);
+    case DcmMin: return QStringLiteral("DCM cụm %1 dưới MIN").arg(t.index + 1);
+    case Ina:    return QStringLiteral("INA%1").arg(t.index + 1);
+    case Sys:    return QStringLiteral("Hệ thống");
+    default:     return {};
+    }
 }
 
 QString tripBitName(int i, int bit)
 {
-    static const char *const kSupply[kNumSupply] = {"I_DCM", "V_DCM", "I_5V", "V_5V", "I_3V3_1", "V_3V3_1", "I_3V3_2", "V_3V3_2"};
-    const int c = bit % 4 + 1;                      // INA / DCM c
-    switch (i) {
-    case 0: return QStringLiteral("%1 vượt MAX").arg(QLatin1String(kSupply[bit]));
-    case 1: return QStringLiteral("%1 dưới MIN").arg(QLatin1String(kSupply[bit]));
-    case 2: return bit < 4 ? QStringLiteral("INA%1 SHNTOL/POL (quá dòng/công suất)").arg(c) : QStringLiteral("INA%1 SHNTUL").arg(c);
-    case 3: return bit < 4 ? QStringLiteral("INA%1 BUSOL (quá áp bus)").arg(c) : QStringLiteral("INA%1 BUSUL (sụt áp bus)").arg(c);
-    case 4: return bit < 4 ? QStringLiteral("INA%1 TMPOL (quá nhiệt)").arg(c) : QStringLiteral("DCM%1 chân FT báo lỗi").arg(c);
-    case 5: {
-        static const char *const kSys[] = {"Mất liên lạc I²C", "Cắt do ALERT, không xác nhận nguyên nhân", "(dự phòng, firmware đã bỏ LOCKOUT)", "Cấu hình INA không hợp lệ"};
-        return bit < 4 ? QString::fromUtf8(kSys[bit]) : QString();
+    if (i < 0 || i >= kNumTrip || bit < 0 || bit > 7) return {};
+    const TripSlot t = tripSlot(i);
+    switch (t.group) {
+    case DcmMax: case DcmMin: {
+        const bool max = t.group == DcmMax;
+        const QString suffix = max ? QStringLiteral("vượt MAX") : QStringLiteral("dưới MIN");
+        const QString cl = QStringLiteral("Cụm %1: ").arg(t.index + 1);
+        if (bit < 3) return cl + QStringLiteral("I_OUT_ADC%1 %2").arg(bit + 1).arg(suffix);
+        if (bit < 6) return cl + QStringLiteral("TEMP_ADC%1 %2").arg(bit - 2).arg(suffix);
+        if (bit == 6 && max) return cl + QStringLiteral("FT (chân báo lỗi DCM)");
+        return {};
+    }
+    case Ina: {
+        static const char *const kIna[] = {"TMPOL (quá nhiệt)", "SHNTOL (quá dòng shunt)", "SHNTUL (dưới dòng shunt)", "BUSOL (quá áp bus)", "BUSUL (sụt áp bus)"};
+        return bit < 5 ? QStringLiteral("INA%1 %2").arg(t.index + 1).arg(QString::fromUtf8(kIna[bit])) : QString();
+    }
+    case Sys: {
+        switch (bit) {
+        case 0: return QStringLiteral("Cấu hình INA sai");
+        case 1: case 2: case 3: case 4: return QStringLiteral("Không đọc được INA%1 (firmware chưa phát sinh)").arg(bit);
+        case 5: return QStringLiteral("Mất liên lạc I²C");
+        case 6: return QStringLiteral("ALERT cắt nhưng không rõ nguyên nhân");
+        default: return {};
+        }
     }
     default: return {};
+    }
+}
+
+QString causeText(int id)
+{
+    if (id == 0xFF) return QStringLiteral("chưa có");
+    const QString n = id >= 0 && id <= 247 ? tripBitName(id / 8, id % 8) : QString();
+    return n.isEmpty() ? QStringLiteral("mã %1").arg(id) : n;
+}
+
+QString lastCmdText(int cmd)
+{
+    return cmd == 0x01 ? QStringLiteral("01 điều khiển") : cmd == 0x04 ? QStringLiteral("04 ghi cấu hình") : cmd == 0 ? QStringLiteral("chưa có") : QStringLiteral("%1 (lạ)").arg(cmd, 2, 16, QLatin1Char('0')).toUpper();
+}
+
+QString lastResultText(int r)
+{
+    switch (r) {
+    case 0: return QStringLiteral("OK");
+    case 2: return QStringLiteral("bật bị từ chối (cụm đang TRIPPED)");
+    case 3: return QStringLiteral("Flash lỗi");
+    case 4: return QStringLiteral("hoãn");
+    default: return QStringLiteral("mã %1").arg(r);
     }
 }
 

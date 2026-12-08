@@ -17,7 +17,7 @@ Ví dụ:
   python3 tools/mock_gateway.py tcp --scenario all --rate 2       # chạy trước, trong app nhập IP máy này (127.0.0.1) cổng 5000 rồi Kết nối
   python3 tools/mock_gateway.py tcp --drop 0.2 --corrupt 0.1     # thử cấu hình khi mất gói / ghi sai
 
-Mọi CMD phía PSU là 2 byte lặp (01 01, 03 03, 04 04, 81 81, 82 82, 90 90 .. 95 95), CRC phủ từ byte địa chỉ (ngay sau CMD).
+Bản tin giám sát PSU theo PROTO_REV 2 (31 trip byte, byte 259..289). Mọi CMD phía PSU là 2 byte lặp (01 01, 03 03, 04 04, 81 81, 82 82, 90 90 .. 95 95), CRC phủ từ byte địa chỉ (ngay sau CMD).
 Bố cục bản tin lấy theo proto/trb_monitor_proto.cpp, proto/psu_monitor_proto.cpp và các proto cấu hình;
 nếu sửa bản tin bên C++ thì sửa hằng số tương ứng ở đây (selftest sẽ báo nếu độ dài không khớp).
 """
@@ -126,7 +126,9 @@ def trb_frame(mb, trb, rng, *, isen=None, v=150, i=500, power_temp=40, mcu=50, h
 
 PSU_LEN, PSU_CRC_START, PSU_ADDR = 310, 4, 4      # CMD 2 byte (81 81), địa chỉ ở byte 4 (index), CRC từ byte địa chỉ như TRB
 PSU_CLUSTER_OFF, PSU_CLUSTER_SIZE = 5, 48
-PSU_SUPPLY_OFF, PSU_RTC_OFF, PSU_TRIP_OFF, PSU_TRIP_COUNT = 197, 221, 228, 10
+PSU_SUPPLY_OFF, PSU_RTC_OFF, PSU_TRIP_OFF, PSU_TRIP_COUNT = 197, 221, 228, 31   # PROTO_REV 2: 31 trip byte (228..258)
+PSU_PWR_FT, PSU_STATE_OFF, PSU_SLOT_OFF, PSU_UPTIME_OFF, PSU_PROTO_OFF = 259, 260, 276, 285, 289
+PSU_START = time.time()
 
 # Thứ tự trường trong một cụm: (tên, số byte), trùng psumon::ClusterField.
 PSU_CLUSTER_FIELDS = [
@@ -144,7 +146,7 @@ PSU_SUPPLY_NORMAL = {"V_5V": 5000, "V_3V3_1": 3300, "V_3V3_2": 3300}
 
 
 def psu_frame(addr, rng, *, over=None, supply_over=None, trips=None, now=None):
-    """over: {(cụm 0..3, tên trường): giá trị}; supply_over: {tên: giá trị}; trips: list 10 byte."""
+    """over: {(cụm 0..3, tên trường): giá trị}; supply_over: {tên: giá trị}; trips: list tối đa 31 trip byte (TRIP1..31 = byte 228..258)."""
     f = bytearray(PSU_LEN)
     f[2] = f[3] = 0x81
     f[PSU_ADDR] = addr
@@ -166,14 +168,34 @@ def psu_frame(addr, rng, *, over=None, supply_over=None, trips=None, now=None):
         off += 3
     t = time.localtime(now or time.time())
     f[PSU_RTC_OFF:PSU_RTC_OFF + 7] = bytes([t.tm_year % 100, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, 0])
-    for k, tr in enumerate(trips or []):
-        f[PSU_TRIP_OFF + k] = tr & 0xFF
-    # Vùng mở rộng của firmware (offset 238): chỉ dùng trạng thái an toàn, PWR_EN, số lần trip, slot (version u32 cũ nay là 00)
-    ext = PSU_TRIP_OFF + PSU_TRIP_COUNT
-    tripped = any(trips or [])
-    for c in range(4):                            # mỗi cụm 3 byte: safe_state (TRIPPED/ON), PWR_EN (1/0), trip count
-        f[ext + 3 * c:ext + 3 * c + 3] = bytes([4, 0, 1] if tripped else [3, 1, 0])
-    f[ext + 12] = ord("A")                        # slot đang chạy
+    t31 = (list(trips or []) + [0] * PSU_TRIP_COUNT)[:PSU_TRIP_COUNT]
+    f[PSU_TRIP_OFF:PSU_TRIP_OFF + PSU_TRIP_COUNT] = bytes(b & 0xFF for b in t31)
+
+    def lowest_id(byte_idx):                      # mã nguyên nhân = (byte - 228) * 8 + bit, lấy bit nhỏ nhất đang set
+        ids = [i * 8 + b for i in byte_idx for b in range(8) if t31[i] >> b & 1]
+        return min(ids) if ids else None
+    tripped = {}
+    for c in range(4):
+        cid = lowest_id([2 * c, 9 + 2 * c])       # TRIP1/3/5/7 (DCM MAX) và TRIP10/12/14/16 (DCM MIN) của cụm c
+        if cid is not None:
+            tripped[c] = cid
+    if any(t31) and not tripped:                  # trip không thuộc cụm nào (INA, hệ thống): gán cho cụm 1
+        tripped[0] = lowest_id(range(PSU_TRIP_COUNT))
+    pwr_ft = 0
+    for c in range(4):
+        if c not in tripped:
+            pwr_ft |= 1 << c                      # PWR_EN bit c; cụm TRIPPED đã bị cắt EN
+        if c in tripped and tripped[c] == 6 + 16 * c:      # bit FT của TRIP1/3/5/7 (bit 6) -> FT tức thời
+            pwr_ft |= 1 << (4 + c)
+    f[PSU_PWR_FT] = pwr_ft
+    for c in range(4):                            # mỗi cụm 4 byte: safe_state, trip_count u16, mã nguyên nhân
+        o = PSU_STATE_OFF + 4 * c
+        f[o] = 4 if c in tripped else 3
+        f[o + 1:o + 3] = (1 if c in tripped else 0).to_bytes(2, "big")
+        f[o + 3] = tripped[c] if c in tripped else 0xFF
+    f[PSU_SLOT_OFF] = ord("A")                    # slot đang chạy
+    f[PSU_UPTIME_OFF:PSU_UPTIME_OFF + 4] = int((now or time.time()) - PSU_START).to_bytes(4, "big")
+    f[PSU_PROTO_OFF] = 2                          # phiên bản giao thức; app từ chối giải mã nếu khác 2
     return seal(f, PSU_CRC_START)
 
 
