@@ -1,6 +1,5 @@
 #include "psu_page.h"
 #include "../proto/psu_address.h"
-#include "bit_cells.h"
 #include "overview_grid.h"
 #include "status_pill.h"
 #include "theme.h"
@@ -8,6 +7,10 @@
 #include "../proto/psu_control_proto.h"
 #include "../proto/psu_monitor_proto.h"
 #include <QCheckBox>
+#include <QDialog>
+#include <QFrame>
+#include <QMouseEvent>
+#include <functional>
 #include <QDateTime>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -48,12 +51,42 @@ QTableWidget *makeTable(int rows, const QStringList &columns, const QStringList 
 }
 
 namespace {
-QStringList psuTripCaptions()
-{
-    QStringList l;
-    for (int i = 1; i <= psumon::kNumTrip; ++i) l << QStringLiteral("T%1").arg(i);   // 31 trip byte; tên và ý nghĩa từng bit nằm ở tooltip
-    return l;
-}
+// Chỉ thị một nhóm trip: tên nhóm và số bit trip đang set (đỏ khi > 0, xám khi 0, gạch ngang khi chưa có dữ liệu). Bấm để xem chi tiết.
+class TripChip : public QFrame {
+public:
+    explicit TripChip(const QString &name, QWidget *parent = nullptr) : QFrame(parent)
+    {
+        setCursor(Qt::PointingHandCursor);
+        setFrameShape(QFrame::StyledPanel);
+        auto *l = new QHBoxLayout(this);
+        l->setContentsMargins(8, 3, 4, 3);
+        l->setSpacing(6);
+        m_name = new QLabel(name);
+        m_badge = new QLabel;
+        m_badge->setAlignment(Qt::AlignCenter);
+        m_badge->setMinimumWidth(24);
+        l->addWidget(m_name);
+        l->addWidget(m_badge);
+        setCount(-1);
+    }
+    void setCount(int n)
+    {
+        m_badge->setText(n < 0 ? kDash : QString::number(n));
+        const bool trip = n > 0;
+        setStyleSheet(trip ? QStringLiteral("TripChip { background:#FEE2E2; border:1px solid #E24B4A; border-radius:6px; }")
+                           : QStringLiteral("TripChip { background:#F1EFE8; border:1px solid #D3D1C7; border-radius:6px; }"));
+        m_badge->setStyleSheet(trip ? QStringLiteral("background:#E24B4A; color:#ffffff; font-weight:bold; border-radius:8px; padding:0 6px;")
+                                    : QStringLiteral("background:#D3D1C7; color:#444441; border-radius:8px; padding:0 6px;"));
+        setToolTip(n < 0 ? QStringLiteral("Chưa có dữ liệu") : QStringLiteral("%1: %2 bit trip đang set. Bấm để xem chi tiết.").arg(m_name->text()).arg(n));
+    }
+    std::function<void()> onClick;
+
+protected:
+    void mousePressEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton && onClick) onClick(); }
+
+private:
+    QLabel *m_name, *m_badge;
+};
 }
 
 PsuPage::PsuPage(const AppContext &ctx, QWidget *parent)
@@ -126,16 +159,23 @@ QWidget *PsuPage::buildMonitor()
     auto *flags = new QGroupBox(QStringLiteral("Thời gian và trip"));
     auto *form = new QFormLayout(flags);
     form->addRow(QStringLiteral("RTC (thô)"), valueRow(psumon::kNumRtc, m_rtc, rtcNames));
-    form->addRow(QStringLiteral("Trip code (bit 0 ... bit 7)"),
-                 BitCells::makeGrid(psuTripCaptions(), 5, m_trip));
-
-    for (int i = 0; i < m_trip.size(); ++i) {          // tooltip từng bit theo bảng trip tạm thời của firmware
-        QStringList bits;
-        for (int b = 0; b < 8; ++b) bits << psumon::tripBitName(i, b);
-        m_trip[i]->setBitNames(bits);
-        const QString n = psumon::tripName(i);
-        m_trip[i]->setTooltipTitle(n.isEmpty() ? QStringLiteral("TRIP%1 (chưa dùng)").arg(i + 1) : QStringLiteral("TRIP%1: %2").arg(i + 1).arg(n));
+    // Trip code theo nhóm: mỗi nhóm một chỉ thị kèm số bit trip đang set; bấm để xem bảng chi tiết (tên từng bit, chỉ bit có ý nghĩa).
+    auto *chips = new QWidget;
+    auto *cl = new QHBoxLayout(chips);
+    cl->setContentsMargins(0, 0, 0, 0);
+    for (int cat = 0; cat < psumon::kNumTripCategories; ++cat) {
+        auto *chip = new TripChip(psumon::tripCategoryName(cat));
+        chip->onClick = [this, cat] { showTripDetail(cat); };
+        m_tripChips << chip;
+        cl->addWidget(chip);
     }
+    auto *other = new TripChip(QStringLiteral("Khác"));      // bit set nhưng chưa gán ý nghĩa: chỉ hiện khi có
+    other->onClick = [this] { showTripDetail(psumon::kNumTripCategories); };
+    m_otherChip = other;
+    m_otherChip->hide();
+    cl->addWidget(m_otherChip);
+    cl->addStretch(1);
+    form->addRow(QStringLiteral("Trip code"), chips);
 
     auto *tables = new QHBoxLayout;
     tables->addWidget(titled(QStringLiteral("4 cụm DCM"), m_cluster), 3);
@@ -354,8 +394,65 @@ void PsuPage::refresh()
         m_tripBanner->hide();
         m_ack->hide();
     }
-    for (int i = 0; i < m_trip.size(); ++i)
-        m_trip[i]->setValue(has ? int(s.values.at(psumon::kIdxTrip0 + i)) : 0, has);
+    for (int cat = 0; cat < m_tripChips.size(); ++cat)
+        static_cast<TripChip *>(m_tripChips[cat])->setCount(has ? psumon::tripCategoryActive(s.values, cat) : -1);
+    const int other = has ? int(psumon::tripUnassignedSet(s.values).size()) : 0;
+    m_otherChip->setVisible(other > 0);
+    static_cast<TripChip *>(m_otherChip)->setCount(other);
+    if (m_tripDialog && m_tripDialog->isVisible()) fillTripDetail();
+}
+
+// Bảng chi tiết trip của một nhóm: mọi bit có ý nghĩa (đang set được tô đỏ), kèm tên; cập nhật theo bản tin mới khi đang mở.
+void PsuPage::showTripDetail(int cat)
+{
+    m_tripCat = cat;
+    if (!m_tripDialog) {
+        m_tripDialog = new QDialog(this);
+        auto *l = new QVBoxLayout(m_tripDialog);
+        m_tripHead = new QLabel;
+        m_tripTable = new QTableWidget(0, 4);
+        m_tripTable->setHorizontalHeaderLabels({QStringLiteral("Trip byte"), QStringLiteral("Bit"), QStringLiteral("Ý nghĩa"), QStringLiteral("Trạng thái")});
+        m_tripTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        m_tripTable->setSelectionMode(QAbstractItemView::NoSelection);
+        m_tripTable->verticalHeader()->hide();
+        m_tripTable->horizontalHeader()->setStretchLastSection(true);
+        auto *note = new QLabel(QStringLiteral("Trip latch: giữ tới khi gửi Clear trip. Bảng cập nhật theo bản tin giám sát khi đang mở."));
+        theme::setRole(note, "muted");
+        l->addWidget(m_tripHead);
+        l->addWidget(m_tripTable, 1);
+        l->addWidget(note);
+        m_tripDialog->resize(640, 460);
+    }
+    fillTripDetail();
+    m_tripDialog->show();
+    m_tripDialog->raise();
+}
+
+void PsuPage::fillTripDetail()
+{
+    const model::PsuState &s = m_ctx.psuStore->psu(m_addr);
+    const bool has = s.frames > 0;
+    const bool other = m_tripCat >= psumon::kNumTripCategories;
+    const QString name = other ? QStringLiteral("Khác (bit chưa gán ý nghĩa)") : psumon::tripCategoryName(m_tripCat);
+    QList<psumon::TripBit> bits = other ? (has ? psumon::tripUnassignedSet(s.values) : QList<psumon::TripBit>()) : psumon::tripCategoryBits(m_tripCat);
+    int active = 0;
+    m_tripTable->setRowCount(bits.size());
+    for (int r = 0; r < bits.size(); ++r) {
+        const psumon::TripBit &b = bits.at(r);
+        const bool on = has && (int(s.values.at(psumon::kIdxTrip0 + b.byte)) >> b.bit & 1);
+        active += on;
+        const QString cells[4] = {QStringLiteral("TRIP%1 (byte %2)").arg(b.byte + 1).arg(228 + b.byte), QString::number(b.bit), b.name,
+                                  !has ? kDash : on ? QStringLiteral("TRIP") : QStringLiteral("OK")};
+        for (int c = 0; c < 4; ++c) {
+            auto *it = new QTableWidgetItem(cells[c]);
+            if (c != 2) it->setTextAlignment(Qt::AlignCenter);
+            if (on) { it->setBackground(QColor(0xF7C1C1)); QFont f = it->font(); f.setBold(true); it->setFont(f); }
+            m_tripTable->setItem(r, c, it);
+        }
+    }
+    m_tripTable->resizeColumnsToContents();
+    m_tripHead->setText(QStringLiteral("PSU %1 · %2: %3 bit trip đang set / %4 bit").arg(proto::psuaddr::displayNo(m_addr)).arg(name).arg(active).arg(bits.size()));
+    m_tripDialog->setWindowTitle(QStringLiteral("Trip code · PSU %1 · %2").arg(proto::psuaddr::displayNo(m_addr)).arg(name));
 }
 
 void PsuPage::sendControl()

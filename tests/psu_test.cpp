@@ -109,6 +109,40 @@ private slots:
         QVERIFY(!psumon::protoOk(old));
     }
 
+    // Nhóm trip hiển thị trên trang PSU: chỉ gồm bit có ý nghĩa; đếm số bit đang set theo nhóm
+    void tripCategoriesCountOnlyMeaningfulBits()
+    {
+        QCOMPARE(int(psumon::kNumTripCategories), 9);
+        QCOMPARE(psumon::tripCategoryName(psumon::CatCluster3), QStringLiteral("Cụm 3"));
+        QCOMPARE(psumon::tripCategoryName(psumon::CatIna2), QStringLiteral("INA2"));
+        QCOMPARE(psumon::tripCategoryName(psumon::CatSystem), QStringLiteral("Hệ thống"));
+        for (int c = 0; c < 4; ++c) QCOMPARE(psumon::tripCategoryBits(psumon::CatCluster1 + c).size(), 13);   // 6 MAX + FT + 6 MIN
+        for (int i = 0; i < 4; ++i) QCOMPARE(psumon::tripCategoryBits(psumon::CatIna1 + i).size(), 5);
+        QCOMPARE(psumon::tripCategoryBits(psumon::CatSystem).size(), 7);                                     // bit 0..6
+        for (int cat = 0; cat < psumon::kNumTripCategories; ++cat)
+            for (const psumon::TripBit &b : psumon::tripCategoryBits(cat)) QVERIFY(!b.name.isEmpty());          // không có bit dự phòng
+
+        QList<double> v = psuValues();
+        QCOMPARE(psumon::tripCategoryActive(v, psumon::CatCluster1), 0);
+        v[psumon::kIdxTrip0 + 0] = 0x41;       // TRIP1 (DCM MAX cụm 1): bit 0 và bit 6 (FT)
+        v[psumon::kIdxTrip0 + 9] = 0x02;       // TRIP10 (DCM MIN cụm 1): bit 1
+        v[psumon::kIdxTrip0 + 20] = 0x08;      // TRIP21 (INA3): BUSOL
+        v[psumon::kIdxTrip0 + 30] = 0x60;      // TRIP31: mất I2C + ALERT
+        QCOMPARE(psumon::tripCategoryActive(v, psumon::CatCluster1), 3);
+        QCOMPARE(psumon::tripCategoryActive(v, psumon::CatCluster2), 0);
+        QCOMPARE(psumon::tripCategoryActive(v, psumon::CatIna3), 1);
+        QCOMPARE(psumon::tripCategoryActive(v, psumon::CatIna1), 0);
+        QCOMPARE(psumon::tripCategoryActive(v, psumon::CatSystem), 2);
+        QVERIFY(psumon::tripUnassignedSet(v).isEmpty());
+        v[psumon::kIdxTrip0 + 0] = 0x81;       // bit 7 dự phòng của DCM MAX: không thuộc nhóm nào, báo ở "Khác"
+        v[psumon::kIdxTrip0 + 3] = 0x01;       // TRIP4 chưa dùng
+        QCOMPARE(psumon::tripCategoryActive(v, psumon::CatCluster1), 3 - 1);   // còn bit 0 của MAX và bit 1 của MIN
+        const QList<psumon::TripBit> other = psumon::tripUnassignedSet(v);
+        QCOMPARE(other.size(), 2);
+        QCOMPARE(other.at(0).byte, 0); QCOMPARE(other.at(0).bit, 7);
+        QCOMPARE(other.at(1).byte, 3);
+    }
+
     void supplyRawValuesAreSignedForCurrentOnly()
     {
         QList<double> v = psuValues();

@@ -126,7 +126,7 @@ Supply lấy từ 4 INA228: INA1 = `I_DCM`/`V_DCM`, INA2 = `I_5V`/`V_5V`, INA3 =
 
 ### 2.4 Trip code (31 byte, byte 229-259)
 
-Mọi trip đều **latch**: cụm vào TRIPPED, PWR_EN cắt, giữ tới khi PC gửi ClearTrip (chưa có tự phục hồi, chưa phân loại cắt/cảnh báo). Bit của phần cứng chưa có (cụm 2..4, AMC, XDP, INA4, Supply) luôn 0. Giao diện hiện từng byte thành 8 ô bit T1..T31 và ý nghĩa từng bit ở tooltip.
+Mọi trip đều **latch**: cụm vào TRIPPED, PWR_EN cắt, giữ tới khi PC gửi ClearTrip (chưa có tự phục hồi, chưa phân loại cắt/cảnh báo). Bit của phần cứng chưa có (cụm 2..4, AMC, XDP, INA4, Supply) luôn 0. Trang PSU không hiện 31 byte thô mà hiện theo **nhóm**: Cụm 1..4 (DCM MAX + MIN + FT của cụm, 13 bit mỗi cụm), INA1..4 (5 bit mỗi INA), Hệ thống (TRIP31, 7 bit), mỗi nhóm một chỉ thị kèm **số bit trip đang set** (đỏ khi > 0). Bấm vào nhóm thì mở bảng chi tiết: byte, bit, tên, trạng thái (TRIP/OK), chỉ liệt kê bit có ý nghĩa; bảng tự cập nhật theo bản tin. Bit set nhưng chưa gán ý nghĩa (ví dụ bit 7 dự phòng, byte chưa dùng) hiện ở chỉ thị "Khác" (chỉ hiện khi có).
 
 | Byte | Ý nghĩa |
 |---|---|
