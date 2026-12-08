@@ -15,6 +15,10 @@ struct PsuState {
     QByteArray raw;
     bool noReply = false;   // X: vừa nhận khung RỖNG (toàn 00) của Gateway cho PSU này và chưa có bản tin thật nào sau đó; tự hết khi quá hạn không nhận thêm khung nào
     qint64 lastRxMs = 0;    // lần nhận khung rỗng gần nhất (khung thật thì lastSeenMs): còn nhận được khung thì chưa phải "?"
+    // Bộ đếm sức khỏe liên lạc chỉ có ý nghĩa theo độ tăng: lưu giá trị lúc thấy khung đầu tiên (hoặc lúc PSU reset, uptime giảm).
+    quint32 rxBadCrcBase = 0, txSkippedBase = 0;
+    // trip_count của từng cụm đã được người vận hành xác nhận trên giao diện (latch phía giao diện, độc lập với ClearTrip gửi tới PSU).
+    int ackTripCount[4] = {0, 0, 0, 0};
 };
 
 class PsuStore : public QObject {
@@ -41,6 +45,13 @@ public:
 
     void updatePsu(int addr, const QList<double> &values, const QByteArray &raw, qint64 timestampMs,
                    Status status, const QList<int> &alarms = {});
+    // Độ tăng rx_badcrc / tx_skipped (u16, quay vòng) từ lúc thấy khung đầu hoặc lúc PSU reset.
+    int rxBadCrcDelta(int addr) const;
+    int txSkippedDelta(int addr) const;
+    // Trip chưa xác nhận: trip_count của cụm khác giá trị đã xác nhận. PSU chỉ giữ trip tới ClearTrip, giao diện giữ cảnh báo tới khi người vận hành xác nhận.
+    bool tripUnacked(int addr, int cluster) const;
+    bool anyTripUnacked(int addr) const;
+    void acknowledgeTrips(int addr);
     void markStale(qint64 nowMs, int staleMs); // quá hạn -> Lost
     void recordReply(int addr, bool empty);
     void resetReplyStats();

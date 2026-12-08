@@ -51,7 +51,7 @@ namespace {
 QStringList psuTripCaptions()
 {
     QStringList l;
-    for (int i = 1; i <= psumon::kNumTrip; ++i) l << QStringLiteral("T%1").arg(i);   // tên và ý nghĩa từng bit nằm ở tooltip
+    for (int i = 1; i <= psumon::kNumTrip; ++i) l << QStringLiteral("T%1").arg(i);   // 31 trip byte; tên và ý nghĩa từng bit nằm ở tooltip
     return l;
 }
 }
@@ -134,7 +134,7 @@ QWidget *PsuPage::buildMonitor()
         for (int b = 0; b < 8; ++b) bits << psumon::tripBitName(i, b);
         m_trip[i]->setBitNames(bits);
         const QString n = psumon::tripName(i);
-        m_trip[i]->setTooltipTitle(n == QStringLiteral("Dự phòng") ? QStringLiteral("Trip %1").arg(i + 1) : QStringLiteral("Trip %1: %2").arg(i + 1).arg(n));
+        m_trip[i]->setTooltipTitle(n.isEmpty() ? QStringLiteral("TRIP%1 (chưa dùng)").arg(i + 1) : QStringLiteral("TRIP%1: %2").arg(i + 1).arg(n));
     }
 
     auto *tables = new QHBoxLayout;
@@ -176,8 +176,8 @@ QWidget *PsuPage::buildControl()
         out << v;
         return v;
     };
-    const char *cols[] = {"An toàn", "Chân EN", "Trip"};
-    for (int k = 0; k < 3; ++k) {
+    const char *cols[] = {"An toàn", "Chân EN", "FT", "Số trip"};
+    for (int k = 0; k < 4; ++k) {
         auto *h = new QLabel(QString::fromUtf8(cols[k]));
         h->setAlignment(Qt::AlignCenter);
         theme::setRole(h, "muted");
@@ -189,8 +189,9 @@ QWidget *PsuPage::buildControl()
         theme::setRole(name, "muted");
         fl->addWidget(name, c + 1, 0);
         fl->addWidget(card(m_safe, 70), c + 1, 1);
-        fl->addWidget(card(m_en, 56), c + 1, 2);
-        fl->addWidget(card(m_tripCount, 40), c + 1, 3);
+        fl->addWidget(card(m_en, 50), c + 1, 2);
+        fl->addWidget(card(m_ft, 40), c + 1, 3);
+        fl->addWidget(card(m_tripCount, 40), c + 1, 4);
     }
     auto *slotName = new QLabel(QStringLiteral("Slot"));
     theme::setRole(slotName, "muted");
@@ -198,13 +199,47 @@ QWidget *PsuPage::buildControl()
     fl->addWidget(card(m_fw, 30), psumon::kNumCluster + 1, 2);
     theme::addShadow(st);
 
+    // Trip gần nhất (nguyên nhân giữ lại sau ClearTrip) và xác nhận trip phía giao diện.
+    auto *tr = new QGroupBox(QStringLiteral("Trip gần nhất (từ lúc PSU reset)"));
+    auto *tl = new QVBoxLayout(tr);
+    for (int c = 0; c < psumon::kNumCluster; ++c) {
+        auto *l = new QLabel(kDash);
+        l->setWordWrap(true);
+        l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_cause << l;
+        tl->addWidget(l);
+    }
+    m_tripBanner = new QLabel;
+    m_tripBanner->setWordWrap(true);
+    m_tripBanner->setStyleSheet(QStringLiteral("background:#FEE2E2; color:#B91C1C; font-weight:bold; padding:4px;"));
+    m_ack = new QPushButton(QStringLiteral("Xác nhận trip"));
+    m_ack->setToolTip(QStringLiteral("Tắt cảnh báo trip mới trên giao diện (không gửi gì tới PSU; Clear trip là lệnh riêng)."));
+    connect(m_ack, &QPushButton::clicked, this, [this] { m_ctx.psuStore->acknowledgeTrips(m_addr); refresh(); });
+    tl->addWidget(m_tripBanner);
+    tl->addWidget(m_ack);
+    theme::addShadow(tr);
+
+    // Liên lạc và lệnh của PSU: bộ đếm chỉ xem theo độ tăng.
+    auto *sys = new QGroupBox(QStringLiteral("Lệnh và liên lạc"));
+    auto *sf = new QFormLayout(sys);
+    const char *sysNames[] = {"Lệnh cuối", "Kết quả", "Số lệnh nhận", "rx_badcrc", "tx_skipped", "Uptime", "Giao thức"};
+    for (const char *n : sysNames) {
+        auto *v = new QLabel(kDash);
+        v->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_sys << v;
+        sf->addRow(QString::fromUtf8(n), v);
+    }
+    theme::addShadow(sys);
+
     theme::addShadow(ctl);   // thẻ tĩnh
     auto *w = new QWidget;
-    w->setFixedWidth(320);
+    w->setFixedWidth(350);
     auto *l = new QVBoxLayout(w);
     l->setContentsMargins(4, 4, 4, 12);   // chừa chỗ cho bóng đổ
     l->addWidget(ctl);
     l->addWidget(st);
+    l->addWidget(tr);
+    l->addWidget(sys);
     l->addStretch(1);
     return w;
 }
@@ -216,7 +251,7 @@ void PsuPage::setDevice(int addr)
     // Điền sẵn các ô bật theo chân EN từng cụm firmware báo, để lệnh "Clear trip" không vô tình tắt nguồn đang bật.
     const model::PsuState &st = m_ctx.psuStore->psu(addr);
     if (st.frames > 0) {
-        for (int c = 0; c < m_cluster4.size(); ++c) m_cluster4[c]->setChecked(int(st.values.at(psumon::kIdxEn(c))) & 1);
+        for (int c = 0; c < m_cluster4.size(); ++c) m_cluster4[c]->setChecked(psumon::enOn(st.values, c));
     }
     refresh();
 }
@@ -279,19 +314,45 @@ void PsuPage::refresh()
     for (int i = 0; i < m_rtc.size(); ++i) m_rtc[i]->setText(val(psumon::kIdxRtc0 + i));
     if (has) {
         for (int c = 0; c < psumon::kNumCluster; ++c) {
-            const int st = int(s.values.at(psumon::kIdxSafeState(c))), en = int(s.values.at(psumon::kIdxEn(c)));
+            const int st = int(s.values.at(psumon::kIdxSafeState(c)));
+            const bool en = psumon::enOn(s.values, c), ft = psumon::ftOn(s.values, c);
             m_safe[c]->setText(psumon::safeStateText(st));
             m_safe[c]->setStyleSheet(st == psumon::SafeTripped ? QStringLiteral("background:#E24B4A; color:#ffffff; font-weight:bold;")
                                      : st == psumon::SafeOn ? QStringLiteral("background:#639922; color:#ffffff;") : QString());
-            m_en[c]->setText(en & 1 ? QStringLiteral("Bật") : QStringLiteral("Tắt"));
-            m_en[c]->setToolTip(QStringLiteral("PWR_EN = %1").arg(en & 1));
+            m_en[c]->setText(en ? QStringLiteral("Bật") : QStringLiteral("Tắt"));
+            m_en[c]->setToolTip(QStringLiteral("PWR_EN = %1 (byte 259, bit %2)").arg(en ? 1 : 0).arg(c));
+            m_ft[c]->setText(ft ? QStringLiteral("Lỗi") : QStringLiteral("OK"));
+            m_ft[c]->setStyleSheet(ft ? QStringLiteral("background:#E24B4A; color:#ffffff; font-weight:bold;") : QString());
+            m_ft[c]->setToolTip(QStringLiteral("Chân FT của DCM cụm %1, mức tức thời (byte 259, bit %2; bản latch nằm trong trip byte)").arg(c + 1).arg(4 + c));
             m_tripCount[c]->setText(num(s.values.at(psumon::kIdxTripCount(c))));
+            m_tripCount[c]->setToolTip(QStringLiteral("Tổng số lần trip từ lúc PSU reset (u16, tràn quay vòng); ClearTrip không xóa"));
+            const int cause = int(s.values.at(psumon::kIdxCause(c)));
+            const QString ct = psumon::causeText(cause);   // nguyên nhân DCM đã có "Cụm n:" ở đầu
+            m_cause[c]->setText(QStringLiteral("%1%2%3").arg(ct.startsWith(QStringLiteral("Cụm")) ? QString() : QStringLiteral("Cụm %1: ").arg(c + 1), ct,
+                                    store->tripUnacked(m_addr, c) ? QStringLiteral("  ← MỚI") : QString()));
+            m_cause[c]->setToolTip(QStringLiteral("Mã nguyên nhân %1 = (byte - 228) × 8 + bit; là bit có id nhỏ nhất đang set khi trip được phân loại, không nhất thiết bit xảy ra sớm nhất. Giữ lại sau ClearTrip.").arg(cause));
         }
         const int slot = int(s.values.at(psumon::kIdxSlot));
         m_fw[0]->setText(slot == 'A' || slot == 'R' ? QString(QChar(slot)) : QStringLiteral("?"));
+        const quint32 up = quint32(s.values.at(psumon::kIdxUptime));
+        m_sys[0]->setText(psumon::lastCmdText(int(s.values.at(psumon::kIdxLastCmd))));
+        m_sys[1]->setText(psumon::lastResultText(int(s.values.at(psumon::kIdxLastResult))));
+        m_sys[2]->setText(num(s.values.at(psumon::kIdxCmdCount)));
+        m_sys[3]->setText(QStringLiteral("%1 (+%2)").arg(num(s.values.at(psumon::kIdxRxBadCrc))).arg(store->rxBadCrcDelta(m_addr)));
+        m_sys[4]->setText(QStringLiteral("%1 (+%2)").arg(num(s.values.at(psumon::kIdxTxSkipped))).arg(store->txSkippedDelta(m_addr)));
+        m_sys[5]->setText(QStringLiteral("%1 g %2 p %3 s").arg(up / 3600).arg(up / 60 % 60).arg(up % 60));
+        m_sys[6]->setText(QStringLiteral("PROTO_REV %1").arg(int(s.values.at(psumon::kIdxProtoRev))));
+        m_sys[3]->setToolTip(QStringLiteral("Số trong ngoặc là độ tăng từ lúc app thấy PSU này (hoặc từ lần PSU reset gần nhất)"));
+        m_sys[4]->setToolTip(m_sys[3]->toolTip());
+        const bool unacked = store->anyTripUnacked(m_addr);
+        m_tripBanner->setVisible(unacked);
+        m_ack->setVisible(unacked);
+        if (unacked) m_tripBanner->setText(QStringLiteral("Có trip mới chưa xác nhận. PSU chỉ giữ trip tới ClearTrip; cảnh báo này giữ tới khi bạn bấm Xác nhận."));
     } else {
-        for (QList<QLabel *> *g : {&m_safe, &m_en, &m_tripCount, &m_fw})
+        for (QList<QLabel *> *g : {&m_safe, &m_en, &m_ft, &m_tripCount, &m_fw, &m_sys, &m_cause})
             for (QLabel *l : *g) { l->setText(kDash); l->setToolTip({}); l->setStyleSheet({}); }
+        m_tripBanner->hide();
+        m_ack->hide();
     }
     for (int i = 0; i < m_trip.size(); ++i)
         m_trip[i]->setValue(has ? int(s.values.at(psumon::kIdxTrip0 + i)) : 0, has);

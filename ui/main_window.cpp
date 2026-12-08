@@ -743,8 +743,10 @@ QString MainWindow::psuTooltip(int addr, int cluster) const
     else
         t += QStringLiteral("\nTrạng thái: %1").arg(statusText(cluster >= 0 ? m_ctx.psuStore->clusterStatus(addr, cluster) : s.status));
     if (isCluster && s.frames > 0) {
-        t += QStringLiteral("\nAn toàn: %1 · EN: %2 · trip liên tiếp: %3").arg(safeStateText(int(s.values.at(kIdxSafeState(cluster)))))
-                 .arg(int(s.values.at(kIdxEn(cluster))) & 1 ? QStringLiteral("bật") : QStringLiteral("tắt")).arg(s.values.at(kIdxTripCount(cluster)));
+        t += QStringLiteral("\nAn toàn: %1 · EN: %2 · FT: %3 · trip (tổng từ reset): %4").arg(safeStateText(int(s.values.at(kIdxSafeState(cluster)))))
+                 .arg(enOn(s.values, cluster) ? QStringLiteral("bật") : QStringLiteral("tắt")).arg(ftOn(s.values, cluster) ? QStringLiteral("báo lỗi") : QStringLiteral("bình thường"))
+                 .arg(s.values.at(kIdxTripCount(cluster)));
+        if (m_ctx.psuStore->tripUnacked(addr, cluster)) t += QStringLiteral("\nTrip mới CHƯA XÁC NHẬN (xem trang PSU)");
     }
     if (cluster >= 0 && s.status == Status::Trip && !m_ctx.psuStore->clusterTripped(addr, cluster))
         t += QStringLiteral("\nPSU đang Trip theo trip code (bảng trip code chưa gán theo cụm)");

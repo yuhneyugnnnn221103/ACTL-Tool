@@ -5,7 +5,14 @@
 // Giá trị là số thô (chưa có công thức quy đổi). Supply là thanh ghi CURRENT / VBUS của INA228 (3 byte, dữ liệu ở bit 23..4):
 // dòng có dấu (bù 2, 24 bit), áp không dấu. Giá trị lưu trong app là thô đủ 24 bit (so ngưỡng cùng đơn vị với firmware);
 // khi hiển thị thì dịch phải 4 bit (supplyShown).
-// Vùng dự phòng 24 byte (byte 239..262) là mở rộng của firmware APSU; byte 263..306 là dự phòng: chỉ dùng 4 trạng thái an toàn, 4 cờ EN, 4 bộ đếm trip (theo cụm) và slot; còn lại dự phòng (kể cả 4 byte version cũ).
+// Bản tin giám sát mới (PROTO_REV 2, nguồn chuẩn PC_MONITOR_GUIDE / PSU_Message_Spec_newTripCodeMonitor_v4): chỉ đổi nội dung từ byte 228 (byte đếm từ 0, AB = byte 0):
+//   228..258  31 trip byte (TRIPn = byte 227 + n)         259  bit 0..3 = PWR_EN cụm 1..4, bit 4..7 = FT cụm 1..4 (tức thời)
+//   260/264/268/272  safe_state cụm 1..4 (0 BOOT, 1 OFF, 2 ARMING, 3 ON, 4 TRIPPED)
+//   261-262/265-266/269-270/273-274  trip_count cụm (u16, TỔNG từ lúc reset, tràn quay vòng)
+//   263/267/271/275  mã nguyên nhân lần trip gần nhất của cụm (FF = chưa có); id = (byte - 228) * 8 + bit
+//   276 slot ('A') · 277 lệnh cuối (01 điều khiển, 04 ghi cấu hình) · 278 kết quả (0 OK, 2 bật bị từ chối, 3 Flash lỗi, 4 hoãn)
+//   279-280 bộ đếm lệnh (u16) · 281-282 rx_badcrc (u16) · 283-284 tx_skipped (u16) · 285-288 uptime giây (u32) · 289 phiên bản giao thức = 2 · 290..305 dự phòng
+// Mọi trip đều latch (cụm vào TRIPPED, PWR_EN cắt) đến khi PC gửi ClearTrip; ClearTrip xóa 31 trip byte nhưng KHÔNG xóa trip_count và mã nguyên nhân.
 #include "../core/frame.h"
 #include "field_table.h"
 #include <QSet>
@@ -14,7 +21,8 @@
 namespace proto::psumon {
 
 constexpr int kLength = 310, kCrcStart = 4, kOffAddr = 4;
-constexpr int kNumCluster = 4, kClusterFields = 20, kNumSupply = 8, kNumRtc = 7, kNumTrip = 10;
+constexpr int kNumCluster = 4, kClusterFields = 20, kNumSupply = 8, kNumRtc = 7, kNumTrip = 31;
+constexpr int kProtoRev = 2;      // byte 289; khác 2 thì không giải mã
 constexpr int kPollLength = 13;   // khung hỏi 02 02
 
 // Thứ tự trường trong một cụm (cũng là thứ tự trong bảng trường).
@@ -28,15 +36,23 @@ constexpr int clusterField(int cluster, ClusterField f) { return cluster * kClus
 constexpr int kIdxSupply0 = kNumCluster * kClusterFields;
 constexpr int kIdxRtc0 = kIdxSupply0 + kNumSupply;
 constexpr int kIdxTrip0 = kIdxRtc0 + kNumRtc;
-// Mở rộng firmware trong vùng dự phòng (theo thứ tự byte từ 239).
-constexpr int kIdxExt0 = kIdxTrip0 + kNumTrip;
-// Theo từng cụm DCM (mỗi cụm một chân EN riêng), mỗi cụm 3 byte: safe_state, PWR_EN (1/0), trip count.
+// Mở rộng firmware (theo thứ tự byte từ 259).
+constexpr int kIdxPwrFt = kIdxTrip0 + kNumTrip;   // byte 259: bit 0..3 PWR_EN, bit 4..7 FT
+// Theo từng cụm DCM, mỗi cụm 3 trường: safe_state (1 byte), trip_count (u16), nguyên nhân (1 byte).
 constexpr int kFwPerCluster = 3;
-constexpr int kIdxSafeState(int c) { return kIdxExt0 + c * kFwPerCluster; }
-constexpr int kIdxEn(int c) { return kIdxExt0 + c * kFwPerCluster + 1; }
-constexpr int kIdxTripCount(int c) { return kIdxExt0 + c * kFwPerCluster + 2; }
-constexpr int kIdxSlot = kIdxExt0 + kNumCluster * kFwPerCluster;   // byte +12: slot đang chạy: 'A' (app)
-constexpr int kNumFields = kIdxSlot + 1;   // +13..+16 (byte 252..255) trước đây là version u32, nay là dự phòng 00: version là chuỗi, hỏi bằng GET_VERSION
+constexpr int kIdxCluster0 = kIdxPwrFt + 1;
+constexpr int kIdxSafeState(int c) { return kIdxCluster0 + c * kFwPerCluster; }
+constexpr int kIdxTripCount(int c) { return kIdxCluster0 + c * kFwPerCluster + 1; }
+constexpr int kIdxCause(int c) { return kIdxCluster0 + c * kFwPerCluster + 2; }
+constexpr int kIdxSlot = kIdxCluster0 + kNumCluster * kFwPerCluster;   // byte 276: 'A' (app)
+constexpr int kIdxLastCmd = kIdxSlot + 1, kIdxLastResult = kIdxSlot + 2, kIdxCmdCount = kIdxSlot + 3;
+constexpr int kIdxRxBadCrc = kIdxSlot + 4, kIdxTxSkipped = kIdxSlot + 5, kIdxUptime = kIdxSlot + 6, kIdxProtoRev = kIdxSlot + 7;
+constexpr int kNumFields = kIdxProtoRev + 1;
+
+// PWR_EN và FT của cụm c (0..3) từ byte 259 đã giải mã.
+inline bool enOn(const QList<double> &values, int c) { return int(values.at(kIdxPwrFt)) >> c & 1; }
+inline bool ftOn(const QList<double> &values, int c) { return int(values.at(kIdxPwrFt)) >> (4 + c) & 1; }
+inline bool protoOk(const QList<double> &values) { return int(values.at(kIdxProtoRev)) == kProtoRev; }
 
 enum SafeState { SafeBoot = 0, SafeOff = 1, SafeArming = 2, SafeOn = 3, SafeTripped = 4 };   // firmware đã bỏ LOCKOUT (5)
 QString safeStateText(int state);
@@ -45,8 +61,11 @@ bool clusterTripped(const QList<double> &values, int c);   // safe_state của c
 bool clusterOff(const QList<double> &values, int c);       // chân EN tắt và cụm không TRIPPED: không so ngưỡng, hiện "OFF"
 QSet<int> offClusterFields(const QList<double> &values);   // chỉ số các trường đo của mọi cụm đang OFF (bỏ qua khi so ngưỡng)
            // "BOOT", "OFF", ...
-QString tripName(int i);                    // i = 0..9 (Trip 1..10); bảng bit TẠM THỜI của firmware
+QString tripName(int i);                    // i = 0..30 (TRIP1..31): ý nghĩa cả byte; rỗng nếu chưa dùng
 QString tripBitName(int i, int bit);        // rỗng nếu bit chưa dùng
+QString causeText(int id);                  // id = (byte - 228) * 8 + bit; 0xFF = chưa có
+QString lastCmdText(int cmd);               // 01 điều khiển, 04 ghi cấu hình
+QString lastResultText(int result);         // 0 OK, 2 bật bị từ chối, 3 Flash lỗi, 4 hoãn
 double supplyShown(double raw);             // dịch phải 4 bit (bậc thang xuống), giữ dấu
 
 QByteArray cmd();   // 81 81
