@@ -20,6 +20,7 @@ class QTabWidget;
 namespace ui {
 
 class OverviewGrid;
+class HeatmapPage;
 class PsuGrid;
 class ReplyErrorMap;
 class StatusPill;
@@ -80,6 +81,7 @@ private:
     QWidget *m_detailHolder = nullptr, *m_psuHolder = nullptr;   // vùng cuộn bọc quanh trang chi tiết / PSU
     PsuGrid *m_psuGrid;
     QTabWidget *m_overviewTabs;
+    HeatmapPage *m_heatmap = nullptr;
     ReplyErrorMap *m_errMap;
     QLabel *m_errSummary;
     QListWidget *m_nav, *m_abnormal;

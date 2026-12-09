@@ -26,6 +26,7 @@ set(PROJECT_SOURCES
         ui/firmware_page.h ui/firmware_page.cpp
         ui/main_window.h ui/main_window.cpp
         ui/overview_grid.h ui/overview_grid.cpp
+        ui/heatmap.h ui/heatmap.cpp
         ui/reply_error_map.h ui/reply_error_map.cpp
         ui/trb_detail_page.h ui/trb_detail_page.cpp
         ui/psu_page.h ui/psu_page.cpp
@@ -171,6 +172,10 @@ if(Qt${QT_VERSION_MAJOR}Test_FOUND)
         proto/direct_query_proto.cpp services/direct_poller.cpp
         ui/log_filter.cpp
     )
+    find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS Widgets)
+    add_executable(heatmap_test tests/heatmap_test.cpp ui/heatmap.cpp ui/theme.cpp core/frame.cpp model/device_store.cpp proto/field_table.cpp proto/trb_monitor_proto.cpp)
+    target_link_libraries(heatmap_test PRIVATE Qt${QT_VERSION_MAJOR}::Test Qt${QT_VERSION_MAJOR}::Widgets)
+    add_test(NAME heatmap_test COMMAND heatmap_test)
     foreach(name psu_test trb_test sim_test)
         add_executable(${name} tests/${name}.cpp ${TEST_CORE_SOURCES} ${SIM_SOURCES})
         target_link_libraries(${name} PRIVATE Qt${QT_VERSION_MAJOR}::Test Qt${QT_VERSION_MAJOR}::Core)

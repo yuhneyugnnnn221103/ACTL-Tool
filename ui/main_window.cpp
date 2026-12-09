@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "../proto/psu_address.h"
 #include "overview_grid.h"
+#include "heatmap.h"
 #include "reply_error_map.h"
 #include "auth.h"
 #include "beam_eth_page.h"
@@ -508,6 +509,9 @@ QWidget *MainWindow::buildOverviewPage()
     m_overviewTabs = new QTabWidget;
     m_overviewTabs->addTab(status, QStringLiteral("Trạng thái"));
     m_overviewTabs->addTab(errPage, QStringLiteral("Tỉ lệ lỗi bản tin"));
+    m_heatmap = new HeatmapPage(m_store);
+    connect(m_heatmap, &HeatmapPage::trbClicked, this, &MainWindow::showDetail);
+    m_overviewTabs->addTab(m_heatmap, QStringLiteral("Heatmap"));
     return m_overviewTabs;
 }
 
@@ -724,6 +728,7 @@ void MainWindow::refresh()
         m_errSummary->setText(avg < 0 ? QStringLiteral("Chưa có bản tin trả lời giám sát nào.")
                                       : QStringLiteral("Tỉ lệ lỗi trung bình: %1%  (khung rỗng / tổng trả lời)").arg(avg * 100, 0, 'f', 1));
     }
+    if (m_overviewTabs->currentIndex() == 2) m_heatmap->refresh();
     m_ctx.psuStore->markStale(QDateTime::currentMSecsSinceEpoch(), m_ctx.settings.staleMs);
     if (m_pages->currentWidget() == m_detailHolder) m_detail->refresh();
     if (m_pages->currentWidget() == m_psuHolder) m_psu->refresh();
