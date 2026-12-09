@@ -27,12 +27,13 @@ private slots:
         QCOMPARE(v, 77.5);
 
         ui::HeatmapView view;
-        view.setSource(&src);
+        view.setSources({&src});
         ui::HeatPoint hot;
         double lo = 0, hi = 0;
         int cnt = 0;
         QVERIFY(view.scan(&hot, &lo, &hi, &cnt));
         QCOMPARE(cnt, 12);
+        QCOMPARE(hot.section, 0);
         QCOMPARE(hot.col, 4);
         QCOMPARE(hot.row, 2);
         QCOMPARE(hot.subCol, 2);
