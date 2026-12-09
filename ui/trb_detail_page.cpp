@@ -171,11 +171,11 @@ QWidget *TrbDetailPage::buildMonitor()
 
     // Ba bảng theo thứ tự trường trong khối TRM: I_SEN 0..7, detector 8..15, còn lại 16..24.
     auto *tables = new QHBoxLayout;
-    tables->addWidget(titled(QStringLiteral("Dòng điện I SEN"), makeTable(numbered(QStringLiteral("I SEN%1"), 8), 0)));
-    tables->addWidget(titled(QStringLiteral("ADC detector"), makeTable(numbered(QStringLiteral("Detector %1"), 8), 8)));
+    tables->addWidget(titled(QStringLiteral("Dòng điện I SEN (mA)"), makeTable(numbered(QStringLiteral("I SEN%1"), 8), 0)));
+    tables->addWidget(titled(QStringLiteral("ADC detector (V)"), makeTable(numbered(QStringLiteral("Detector %1"), 8), 8)));
     tables->addWidget(titled(QStringLiteral("Nhiệt độ / PA / LNA"),
-                             makeTable(numbered(QStringLiteral("Nhiệt độ %1"), 4) + numbered(QStringLiteral("Dòng PA %1"), 4)
-                                           << QStringLiteral("Dòng LNA"), 16)));
+                             makeTable(numbered(QStringLiteral("Nhiệt độ %1 (°C)"), 4) + numbered(QStringLiteral("Dòng PA %1 (mA)"), 4)
+                                           << QStringLiteral("Dòng LNA (mA)"), 16)));
 
     // Thẻ số liệu một dòng: tên bên trái, giá trị bên phải, thấp hơn thẻ có tiêu đề.
     auto makeCard = [](const QString &name, QList<QLabel *> &labels) {
@@ -196,17 +196,17 @@ QWidget *TrbDetailPage::buildMonitor()
     };
     auto *metrics = new QHBoxLayout;
     metrics->setSpacing(theme::kSpace);
-    for (const QString &name : {QStringLiteral("Điện áp TRB"), QStringLiteral("Dòng điện TRB"),
-                                QStringLiteral("Nhiệt độ power TRB"), QStringLiteral("Nhiệt độ MCU"),
-                                QStringLiteral("Độ ẩm power")})
+    for (const QString &name : {QStringLiteral("Điện áp TRB (V)"), QStringLiteral("Dòng điện TRB (mA)"),
+                                QStringLiteral("Nhiệt độ power TRB (°C)"), QStringLiteral("Nhiệt độ MCU (°C)"),
+                                QStringLiteral("Độ ẩm power (%)")})
         metrics->addWidget(makeCard(name, m_metrics), 1);
-    // Xung TXEN / BEAMSYNC: số thô, lưới 2x2 (hàng TXEN, hàng BEAMSYNC; cột Period, cột Pulse).
+    // Xung TXEN / BEAMSYNC (µs, = giá trị thô × 20 ns), lưới 2x2 (hàng TXEN, hàng BEAMSYNC; cột Period, cột Pulse).
     auto *pulses = new QGridLayout;
     pulses->setSpacing(theme::kSpace);
-    pulses->addWidget(makeCard(QStringLiteral("Period TXEN"), m_rawMetrics), 0, 0);
-    pulses->addWidget(makeCard(QStringLiteral("Pulse TXEN"), m_rawMetrics), 0, 1);
-    pulses->addWidget(makeCard(QStringLiteral("Period BEAMSYNC"), m_rawMetrics), 1, 0);
-    pulses->addWidget(makeCard(QStringLiteral("Pulse BEAMSYNC"), m_rawMetrics), 1, 1);
+    pulses->addWidget(makeCard(QStringLiteral("Period TXEN (µs)"), m_rawMetrics), 0, 0);
+    pulses->addWidget(makeCard(QStringLiteral("Pulse TXEN (µs)"), m_rawMetrics), 0, 1);
+    pulses->addWidget(makeCard(QStringLiteral("Period BEAMSYNC (µs)"), m_rawMetrics), 1, 0);
+    pulses->addWidget(makeCard(QStringLiteral("Pulse BEAMSYNC (µs)"), m_rawMetrics), 1, 1);
 
     // Đèn trạng thái ADAR, PG, PA đặt trên cùng, to và có nhãn để nhìn là biết ngay.
     auto *leds = new QHBoxLayout;
@@ -379,11 +379,13 @@ void TrbDetailPage::refresh()
         m_debugPill->setPill(QStringLiteral("Debug: MB%1 / TRB%2").arg(debug->first + 1).arg(debug->second + 1),
                              OverviewGrid::statusColor(Status::Updating), Qt::white);
 
-    auto val = [&](int idx) { return has ? QString::number(s.values.at(idx)) : kDash; };
+    auto val = [&](int idx) { return has ? proto::formatValue(trbmon::table().fields().at(idx), s.values.at(idx)) : kDash; };
     auto bits = [&](int idx) { return has ? int(s.values.at(idx)) : 0; };
     auto limitText = [&](int field) {
         const model::Limit l = m_thresholds->get(m_mb, m_trb, field);
-        return l.isSet() ? QStringLiteral("Ngưỡng: %1 … %2").arg(l.min).arg(l.max) : QStringLiteral("Chưa đặt ngưỡng");
+        const proto::Field &fd = trbmon::table().fields().at(field);
+        const QString u = fd.unit.isEmpty() ? QString() : QLatin1Char(' ') + fd.unit;
+        return l.isSet() ? QStringLiteral("Ngưỡng: %1 … %2%3").arg(proto::formatValue(fd, l.min), proto::formatValue(fd, l.max), u) : QStringLiteral("Chưa đặt ngưỡng");
     };
 
     for (const Table &t : m_tables)

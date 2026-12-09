@@ -2,7 +2,15 @@
 
 namespace proto::trbmon {
 
-static constexpr double kTempScale = 1.0 / 128.0;   // 0.0078125
+// Hệ số quy đổi theo bảng "Tổng hợp bản tin" (sheet bản tin giám sát TRB). VREF AD7490 2,5 V, 12 bit: V = code × 2,5 / 4096.
+static constexpr double kAdcVolt = 2.5 / 4096.0;                       // V / LSB
+static constexpr double kIsenScale = 2500.0 / 4096.0 / 0.6;           // I_SEN: shunt 30 mΩ × INA4290 20 V/V = 0,6 V/A -> 1,0173 mA / LSB
+static constexpr double kPaScale = 2500.0 / 4096.0 / 0.337;           // dòng PA: IMON 246 µA/A × 1,37 kΩ = 0,337 V/A -> 1,8110 mA / LSB
+static constexpr double kLnaScale = 2500.0 / 4096.0 / 2.0;            // dòng LNA: 0,1 Ω × 20 V/V = 2 V/A -> 0,3052 mA / LSB
+static constexpr double kTrbVoltScale = 0.4;                           // LTC4260 SOURCE: 0,4 V / LSB (mã 8 bit nằm ở byte thấp)
+static constexpr double kTrbCurrentScale = 50.0;                       // LTC4260 SENSE: 0,3 mV / LSB trên 6 mΩ = 50 mA / LSB
+static constexpr double kTickUs = 1.0 / 50.0;                          // xung TXEN / BEAMSYNC: clock 50 MHz = 20 ns / đơn vị = 0,02 µs
+static constexpr double kTempScale = 1.0 / 128.0;   // TMP117: 0.0078125
 // SHT31 (nhiệt độ và độ ẩm của khối nguồn, số không dấu 16 bit): T = -45 + 175 * raw / 65535 (°C), RH = 100 * raw / 65535 (%).
 static constexpr double kShtTempScale = 175.0 / 65535.0, kShtTempBias = -45.0, kShtHumScale = 100.0 / 65535.0;
 
@@ -14,7 +22,7 @@ core::FrameSpec spec(bool checkCrc)
     return {cmd(), kLength, kCrcStart, checkCrc, QStringLiteral("TRB giám sát"), 6};
 }
 
-// Hệ số quy đổi: chỉ nhiệt độ TRM và MCU (kTempScale); các trường khác vẫn là giá trị thô (scale 1), có công thức thì sửa scale/unit tại đây.
+// Trường chưa có công thức (trip, trạng thái, bộ đếm, debug) giữ giá trị thô (scale 1); có công thức thì thêm scale/unit/bias ở build().
 static const char *const kDebugNames[kNumDebug] = {
     "MEM_ERR_1", "MEM_ERR_2", "MEM_ERR_CODE", "MEM_ERR_CNT_HI", "MEM_ERR_CNT_LO", "BEAM_DONE_CNT", "BEAM_NOT_READY_CNT",
     "BEAM_LAST_TIME", "FREQ_IDX", "TEMP_IDX_1", "TEMP_IDX_2", "MODE_AMP", "LUT_ERR_TIMEOUT_CNT", "CALIB_AMP_RETRY_FAIL_CNT",
@@ -29,17 +37,18 @@ static FieldTable build()
     auto temp = [&](const QString &name) { const int i = t.add(name, off, 2, kTempScale, QStringLiteral("°C")); t.setSigned(i); off += 2; };
     auto u8 = [&](const QString &name) { t.add(name, off, 1); off += 1; };
     auto u32 = [&](const QString &name) { t.add(name, off, 4); off += 4; };
+    auto scaled = [&](const QString &name, int size, double scale, const QString &unit) { t.add(name, off, size, scale, unit); off += size; };
 
     for (int m = 1; m <= kNumTrm; ++m) {
         const QString p = QStringLiteral("TRM%1.").arg(m);
-        for (int i = 1; i <= 8; ++i) u16(p + QStringLiteral("I SEN%1").arg(i));
-        for (int i = 1; i <= 8; ++i) u16(p + QStringLiteral("DET%1").arg(i));
+        for (int i = 1; i <= 8; ++i) scaled(p + QStringLiteral("I SEN%1").arg(i), 2, kIsenScale, QStringLiteral("mA"));
+        for (int i = 1; i <= 8; ++i) scaled(p + QStringLiteral("DET%1").arg(i), 2, kAdcVolt, QStringLiteral("V"));
         for (int i = 1; i <= 4; ++i) temp(p + QStringLiteral("TEMP%1").arg(i));
-        for (int i = 1; i <= 4; ++i) u16(p + QStringLiteral("I PA%1").arg(i));
-        u16(p + QStringLiteral("I LNA"));
+        for (int i = 1; i <= 4; ++i) scaled(p + QStringLiteral("I PA%1").arg(i), 2, kPaScale, QStringLiteral("mA"));
+        scaled(p + QStringLiteral("I LNA"), 2, kLnaScale, QStringLiteral("mA"));
     }
-    u16(QStringLiteral("TRB.V"));
-    u16(QStringLiteral("TRB.I"));
+    scaled(QStringLiteral("TRB.V"), 2, kTrbVoltScale, QStringLiteral("V"));
+    scaled(QStringLiteral("TRB.I"), 2, kTrbCurrentScale, QStringLiteral("mA"));
     { const int i = t.add(QStringLiteral("TRB.TEMP POWER"), off, 2, kShtTempScale, QStringLiteral("°C")); t.setBias(i, kShtTempBias); off += 2; }
     for (int i = 1; i <= kNumTrip; ++i) u8(QStringLiteral("TRIP%1").arg(i));
     for (int m = 1; m <= kNumTrm; ++m) u8(QStringLiteral("STATE TRM%1").arg(m));
@@ -50,10 +59,11 @@ static FieldTable build()
     t.add(QStringLiteral("HUMIDITY POWER"), off, 2, kShtHumScale, QStringLiteral("%")); off += 2;
     u8(QStringLiteral("INIT DATA"));                       // byte 240 (đếm từ 1)
     for (int i = 1; i <= kNumErr; ++i) u16(QStringLiteral("BẢN TIN LỖI %1").arg(i));   // 12 x 2 byte = 24 byte (241..264)
-    u32(QStringLiteral("PERIOD TXEN"));                    // byte 265-268
-    u16(QStringLiteral("PULSE TXEN"));                     // 269-270
-    u32(QStringLiteral("PERIOD BEAMSYNC"));                // 271-274
-    u16(QStringLiteral("PULSE BEAMSYNC"));                 // 275-276
+    // Xung: clock 50 MHz = 20 ns / đơn vị: T = VALUE / 50 (µs); tần số = 50000 / VALUE (kHz). PULSE bão hòa ở FFFF (1,31 ms).
+    scaled(QStringLiteral("PERIOD TXEN"), 4, kTickUs, QStringLiteral("µs"));        // byte 265-268
+    scaled(QStringLiteral("PULSE TXEN"), 2, kTickUs, QStringLiteral("µs"));         // 269-270
+    scaled(QStringLiteral("PERIOD BEAMSYNC"), 4, kTickUs, QStringLiteral("µs"));    // 271-274
+    scaled(QStringLiteral("PULSE BEAMSYNC"), 2, kTickUs, QStringLiteral("µs"));     // 275-276
     // Từ byte 277: 17 trường debug (19 byte; BEAM_DONE_CNT và BEAM_LAST_TIME 2 byte, còn lại 1 byte), chỉ ghi log, không hiện trên giao diện.
     for (const char *n : kDebugNames) {                    // BEAM_DONE_CNT và BEAM_LAST_TIME 2 byte, còn lại 1 byte
         const QString name = QString::fromLatin1(n);

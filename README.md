@@ -67,7 +67,24 @@ Gateway thay khung của TRB/PSU không phản hồi bằng **khung rỗng** (da
 ### Ngưỡng cảnh báo và quy đổi
 
 - Không còn trang cấu hình nên ngưỡng min/max đến từ file `thresholds.json` (TRB, khóa `"mb/trb"` hoặc `default`) và `psu_thresholds.json`, tạo ở lần chạy đầu. Có thể dùng chung file do ACTL Tool đã đọc từ thiết bị. File lưu **số thô** như trong cấu hình thiết bị; ngưỡng 0 ở một phía = tắt phía đó. `python3 tools/mock_gateway.py thresholds --dir build` ghi ngưỡng mẫu.
-- Số thô được quy đổi khi hiển thị và so ngưỡng: nhiệt độ TRM (TEMP1–4) và nhiệt độ MCU `signed16(raw) / 128` °C; nhiệt độ power (SHT31) `-45 + 175 × raw / 65535` °C; độ ẩm power `100 × raw / 65535` %. Ngưỡng tương ứng được quy đổi cùng công thức. File log lưu byte thô, đồ thị áp công thức khi vẽ.
+- Số thô được quy đổi khi hiển thị và so ngưỡng theo bảng công thức bên dưới; ngưỡng tương ứng được quy đổi cùng công thức. File log lưu byte thô, đồ thị áp công thức khi vẽ.
+
+**Công thức quy đổi giám sát TRB** (theo sheet "Bản tin giám sát TRB" của file Tổng hợp bản tin; trang Chi tiết TRB, tooltip, ngưỡng và đồ thị Xem log đều hiện giá trị đã quy đổi, tên trường ghi đơn vị):
+
+| Trường | Công thức | Đơn vị |
+|---|---|---|
+| I SEN1..8 (mỗi TRM) | `raw × 2500 / 4096 / 0,6` (shunt 30 mΩ × INA4290 20 V/V; ≈ 1,0173 mA/LSB) | mA |
+| DET1..8 (ADC detector) | `raw × 2,5 / 4096` (AD7490, VREF 2,5 V, 12 bit) | V |
+| TEMP1..4 (mỗi TRM), TEMP MCU | `signed16(raw) × 0,0078125` (TMP117) | °C |
+| I PA1..4 | `raw × 2500 / 4096 / 0,337` (IMON 246 µA/A × 1,37 kΩ; ≈ 1,8110 mA/LSB) | mA |
+| I LNA | `raw × 2500 / 4096 / 2` (0,1 Ω × 20 V/V; ≈ 0,3052 mA/LSB) | mA |
+| TRB.V (điện áp TRB) | `raw × 0,4` (LTC4260 SOURCE, mã 8 bit ở byte thấp) | V |
+| TRB.I (dòng TRB) | `raw × 50` (LTC4260 SENSE 0,3 mV/LSB trên 6 mΩ) | mA |
+| TEMP POWER (SHT31) | `-45 + 175 × raw / 65535` | °C |
+| HUMIDITY POWER (SHT31) | `100 × raw / 65535` | % |
+| PERIOD / PULSE TXEN, BEAMSYNC | `raw × 20 ns = raw / 50` (clock 50 MHz); tần số = 50000 / raw kHz; PULSE bão hòa FFFF = 1,31 ms | µs |
+
+Trip code, trạng thái, bộ đếm bản tin lỗi và các trường debug giữ giá trị thô. Cấu hình và `thresholds.json` vẫn lưu/nhập **số thô**; ngưỡng được quy đổi cùng công thức khi so sánh và hiển thị. File `.alog` lưu byte thô, quy đổi lúc vẽ nên log cũ cũng hiện đúng đơn vị. Công suất detector (dBm) cần bảng calib riêng nên chỉ hiện điện áp.
 
 ## File cấu hình và dữ liệu
 
@@ -111,6 +128,6 @@ Mỗi `Link` gồm một transport, bộ tách khung và hàng đợi gửi có 
 
 ## Việc còn lại
 
-- ACK cho lệnh điều khiển TRB và PSU; bảng trip code PSU; công thức quy đổi còn lại của TRB và PSU (hiện chỉ nhiệt độ và độ ẩm).
+- ACK cho lệnh điều khiển TRB và PSU; bảng trip code PSU; công thức quy đổi của PSU (TRB đã có đủ).
 - Các đường truyền khác ngoài Ethernet và RS422 (theo kế hoạch).
 - Chưa kiểm tra với ACTL thật khi hai luồng Ethernet chạy đồng thời.

@@ -79,9 +79,16 @@ TRB_TRIP_COUNT = 16
 # Trong khối TRM: I_SEN1..8 (+0), DET1..8 (+16), TEMP1..4 (+32), I_PA1..4 (+40), I_LNA (+48); mỗi trường 2 byte.
 
 
-def trb_frame(mb, trb, rng, *, isen=None, v=150, i=500, power_temp=40, mcu=50, humidity=40,
+# Giá trị thô (code) của các trường có hệ số quy đổi (sheet "bản tin giám sát TRB"):
+#   TEMP TRM / TEMP MCU = °C × 128 (signed16), TEMP POWER = (°C + 45) / 175 × 65535, ẩm = % / 100 × 65535 (SHT31),
+#   TRB.V = V / 0,4, TRB.I = mA / 50, xung = µs × 50 (clock 50 MHz).
+def sht_temp(c): return round((c + 45) / 175 * 65535)
+def sht_hum(p): return round(p / 100 * 65535)
+
+
+def trb_frame(mb, trb, rng, *, isen=None, v=70, i=20, power_temp=sht_temp(40), mcu=50 * 128, humidity=sht_hum(40),
               trips=None, state=None, adar=0xFF, pa=0x0F, pg=0x0F, trm_extra=None):
-    """isen: {(trm 0..3, kênh 0..7): giá trị} ghi đè I_SEN; trips: list 16 byte; trm_extra: {(trm, offset): giá trị}."""
+    """v, i, power_temp, mcu, humidity, isen: giá trị THÔ (code) như trên đường truyền; isen: {(trm 0..3, kênh 0..7): giá trị} ghi đè I_SEN; trips: list 16 byte; trm_extra: {(trm, offset): giá trị}."""
     f = bytearray(TRB_LEN)
     f[2] = f[3] = 0x23
     f[4], f[5] = mb, trb
@@ -91,15 +98,15 @@ def trb_frame(mb, trb, rng, *, isen=None, v=150, i=500, power_temp=40, mcu=50, h
             put(f, base + 2 * ch, rng.randint(90, 110), 2)             # I_SEN
             put(f, base + 16 + 2 * ch, rng.randint(900, 1100), 2)      # DET
         for k in range(4):
-            put(f, base + 32 + 2 * k, rng.randint(35, 45), 2)          # TEMP
+            put(f, base + 32 + 2 * k, rng.randint(35 * 128, 45 * 128), 2)   # TEMP: °C × 128
             put(f, base + 40 + 2 * k, rng.randint(45, 55), 2)          # I_PA
         put(f, base + 48, rng.randint(15, 25), 2)                      # I_LNA
     for (trm, ch), val in (isen or {}).items():
         put(f, TRB_TRM_OFF + trm * TRB_TRM_SIZE + 2 * ch, val, 2)
     for (trm, off), val in (trm_extra or {}).items():
         put(f, TRB_TRM_OFF + trm * TRB_TRM_SIZE + off, val, 2)
-    put(f, TRB_V, v + rng.randint(-5, 5), 2)
-    put(f, TRB_I, i + rng.randint(-20, 20), 2)
+    put(f, TRB_V, v + rng.randint(-2, 2), 2)
+    put(f, TRB_I, i + rng.randint(-1, 1), 2)
     put(f, TRB_TEMP, power_temp, 2)
     for k, t in enumerate(trips or []):
         f[TRB_TRIP0 + k] = t & 0xFF
@@ -111,10 +118,10 @@ def trb_frame(mb, trb, rng, *, isen=None, v=150, i=500, power_temp=40, mcu=50, h
     f[TRB_INIT_DATA] = 0x7F                      # bit 0..6 = đã khởi tạo xong
     for k, n in {2: 3, 7: 1}.items():            # mẫu: vài bộ đếm bản tin lỗi khác 0
         put(f, TRB_ERR0 + 2 * k, n, 2)
-    put(f, TRB_PERIOD_TXEN, 1000, 4)
-    put(f, TRB_PULSE_TXEN, 100, 2)
-    put(f, TRB_PERIOD_BEAM, 2000, 4)
-    put(f, TRB_PULSE_BEAM, 200, 2)
+    put(f, TRB_PERIOD_TXEN, 50000, 4)            # 1000 µs
+    put(f, TRB_PULSE_TXEN, 5000, 2)              # 100 µs
+    put(f, TRB_PERIOD_BEAM, 100000, 4)           # 2000 µs
+    put(f, TRB_PULSE_BEAM, 10000, 2)             # 200 µs
     off = TRB_DEBUG0
     for k, n in enumerate(TRB_DEBUG_SIZES):     # 17 trường debug: giá trị mẫu tăng dần
         put(f, off, k + 1, n)
@@ -238,7 +245,7 @@ def sc_warning(ctx):
     PSU 2 nhiệt ADC1 cụm 2 vượt max, PSU 4 dòng XDP cụm 4 dưới min, PSU 5 áp 5V quá cao."""
     last = ctx.psu_first + ctx.psu_count - 1
     return healthy(ctx,
-                   trb_over={(0, 0): dict(isen={(0, 0): 250}), (1, 1): dict(v=50), (2, 2): dict(mcu=120)},
+                   trb_over={(0, 0): dict(isen={(0, 0): 250}), (1, 1): dict(v=40), (2, 2): dict(mcu=112 * 128)},
                    psu_over={ctx.psu_first + 1: dict(over={(1, "TEMP_ADC1"): 2500}),
                              ctx.psu_first + 3: dict(over={(3, "I_OUT_XDP"): 50}),
                              last: dict(supply_over={"V_5V": 7000})})
@@ -483,7 +490,7 @@ def cmd_hex(args):
 
 def cmd_thresholds(args):
     os.makedirs(args.dir, exist_ok=True)
-    trb = {"TRB.V": [100, 200], "TRB.TEMP POWER": [10, 80], "TEMP MCU": [10, 90]}
+    trb = {"TRB.V": [60, 90], "TRB.TEMP POWER": [sht_temp(10), sht_temp(80)], "TEMP MCU": [10 * 128, 90 * 128]}   # số thô (code); app quy đổi khi so ngưỡng
     for trm in range(1, 5):
         for ch in range(1, 9):
             trb[f"TRM{trm}.I SEN{ch}"] = [20, 200]

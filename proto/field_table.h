@@ -21,6 +21,14 @@ struct Field {
     double bias = 0.0;     // cộng thêm sau khi nhân hệ số (ví dụ SHT31: -45 + 175 * raw / 65535)
 };
 
+// Chuỗi hiển thị một giá trị của trường: trường có hệ số quy đổi (có đơn vị) hiện số thập phân theo đơn vị, trường thô hiện số nguyên/số gốc.
+inline QString formatValue(const Field &f, double v)
+{
+    if (f.unit.isEmpty() && f.scale == 1.0 && f.bias == 0.0) return QString::number(v, 'g', 10);
+    const int decimals = f.unit == QLatin1String("V") ? 3 : f.unit == QLatin1String("mA") || f.unit == QLatin1String("%") ? 1 : 2;   // V, mA, %, °C / µs
+    return QString::number(v, 'f', decimals);
+}
+
 class FieldTable {
 public:
     int add(const QString &name, int offset, int size, double scale = 1.0, const QString &unit = {},

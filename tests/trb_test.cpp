@@ -113,7 +113,7 @@ private slots:
     void encodeDecodeRoundTripIsBigEndian()
     {
         QList<double> v = zeros(trbmon::kNumFields);
-        v[trbmon::kIdxTrbV] = 0x1234;
+        v[trbmon::kIdxTrbV] = 0x1234 * 0.4;                              // TRB.V = raw × 0,4 (V): raw 0x1234
         v[trbmon::kIdxPa] = 0x0A;
         v[trbmon::kIdxTrip0 + 15] = 0xFF;
         const QByteArray f = monitorFrame(3, 5, v);
@@ -213,7 +213,9 @@ private slots:
         th.set(0, 0, trbmon::kIdxTrbTemp, {0, 65535});
         QVERIFY(qAbs(th.get(0, 0, trbmon::kIdxTrbTemp).max - 130.0) < 1e-9);     // SHT31
         th.set(0, 0, trbmon::kIdxTrbV, {10, 1234});
-        QCOMPARE(th.get(0, 0, trbmon::kIdxTrbV).max, 1234.0);                    // trường không có hệ số giữ nguyên
+        QVERIFY(qAbs(th.get(0, 0, trbmon::kIdxTrbV).max - 1234 * 0.4) < 1e-9);   // LTC4260: V = raw × 0,4
+        th.set(0, 0, trbmon::kIdxTrip0, {10, 1234});
+        QCOMPARE(th.get(0, 0, trbmon::kIdxTrip0).max, 1234.0);                   // trường không có hệ số giữ nguyên
         const model::Limit lim = th.get(0, 0, trbmon::kIdxMcuTemp);
         QVERIFY(lim.violatedBy(51.0));
         QVERIFY(!lim.violatedBy(50.0));
@@ -226,6 +228,40 @@ private slots:
         model::Thresholds back(&trbmon::table());
         QVERIFY(back.load(dir.path() + "/t.json"));
         QCOMPARE(back.get(0, 0, trm).max, 35.0);
+    }
+
+    // Hệ số quy đổi của sheet "bản tin giám sát TRB": giá trị thô (byte) -> đơn vị thực
+    void monitorConversionFactors()
+    {
+        const FieldTable &t = trbmon::table();
+        QByteArray f(trbmon::kLength, '\0');
+        auto put = [&](const QString &name, quint32 raw) {
+            const Field &fd = t.fields().at(t.indexOf({}, name));
+            for (int i = 0; i < fd.size; ++i) f[fd.offset + i] = char(raw >> (8 * (fd.size - 1 - i)) & 0xFF);
+        };
+        put("TRM1.I SEN1", 1000);      put("TRM2.DET3", 4095);     put("TRM3.I PA2", 1000);    put("TRM4.I LNA", 1000);
+        put("TRB.V", 70);              put("TRB.I", 20);
+        put("PERIOD TXEN", 50000);     put("PULSE TXEN", 5000);    put("PERIOD BEAMSYNC", 100000); put("PULSE BEAMSYNC", 65535);
+        const QList<double> v = t.decode(f);
+        auto at = [&](const QString &n) { return v.at(t.indexOf({}, n)); };
+        QVERIFY(qAbs(at("TRM1.I SEN1") - 1000 * 2500.0 / 4096 / 0.6) < 1e-9);       // I_SEN: 1,0173 mA / LSB (shunt 30 mΩ × 20 V/V)
+        QVERIFY(qAbs(at("TRM1.I SEN1") - 1017.25) < 0.01);
+        QVERIFY(qAbs(at("TRM2.DET3") - 4095 * 2.5 / 4096) < 1e-9);                   // detector: V = code × 2,5 / 4096
+        QVERIFY(qAbs(at("TRM3.I PA2") - 1000 * 2500.0 / 4096 / 0.337) < 1e-9);       // PA: 1,8110 mA / LSB
+        QVERIFY(qAbs(at("TRM4.I LNA") - 1000 * 2500.0 / 4096 / 2.0) < 1e-9);         // LNA: 0,3052 mA / LSB
+        QVERIFY(qAbs(at("TRB.V") - 28.0) < 1e-9);                                    // LTC4260 SOURCE: 0,4 V / LSB
+        QVERIFY(qAbs(at("TRB.I") - 1000.0) < 1e-9);                                  // LTC4260 SENSE: 50 mA / LSB
+        QVERIFY(qAbs(at("PERIOD TXEN") - 1000.0) < 1e-9);                            // 50000 × 20 ns = 1000 µs
+        QVERIFY(qAbs(at("PULSE TXEN") - 100.0) < 1e-9);
+        QVERIFY(qAbs(at("PERIOD BEAMSYNC") - 2000.0) < 1e-9);
+        QVERIFY(qAbs(at("PULSE BEAMSYNC") - 1310.7) < 0.01);                          // bão hòa FFFF = 1,31 ms
+        QCOMPARE(t.fields().at(t.indexOf({}, "TRM1.I SEN1")).unit, QStringLiteral("mA"));
+        QCOMPARE(t.fields().at(t.indexOf({}, "TRM2.DET3")).unit, QStringLiteral("V"));
+        QCOMPARE(t.fields().at(t.indexOf({}, "PERIOD TXEN")).unit, QStringLiteral("µs"));
+        // chuỗi hiển thị: trường có đơn vị hiện số thập phân, trường thô hiện nguyên
+        QCOMPARE(proto::formatValue(t.fields().at(t.indexOf({}, "TRM1.I SEN1")), 1017.2531), QStringLiteral("1017.3"));
+        QCOMPARE(proto::formatValue(t.fields().at(t.indexOf({}, "TRM2.DET3")), 2.49939), QStringLiteral("2.499"));
+        QCOMPARE(proto::formatValue(t.fields().at(trbmon::kIdxTrip0), 4.0), QStringLiteral("4"));
     }
 
     // Nhiệt độ TRM (byte 39-46, 89-96, 139-146, 189-196) và MCU (236-237), đếm từ 1: signed16(raw) / 128
@@ -633,21 +669,21 @@ private slots:
         QSignalSpy updated(&mon, &services::TrbMonitor::trbUpdated);
         QSignalSpy changed(&store, &model::DeviceStore::trbStatusChanged);
 
-        thr.set(3, 5, trbmon::kIdxTrbV, {100, 200});
+        thr.set(3, 5, trbmon::kIdxTrbV, {100, 200});                 // ngưỡng thô, so sau khi quy đổi (× 0,4 V)
         QList<double> v = zeros(trbmon::kNumFields);
         v[trbmon::kIdxPg] = 0x0F;       // PG tốt, nếu không sẽ tính là trip
-        v[trbmon::kIdxTrbV] = 150;
+        v[trbmon::kIdxTrbV] = 150 * 0.4;
         v[trbmon::kIdxTrm0] = 77;
         rig.transport->inject(monitorFrame(3, 5, v));
         QCOMPARE(store.trb(3, 5).status, model::Status::Ok);
-        QCOMPARE(store.trb(3, 5).values.at(trbmon::kIdxTrm0), 77.0);
+        QVERIFY(qAbs(store.trb(3, 5).values.at(trbmon::kIdxTrm0) - 77.0) < 1.0);   // I SEN1 (mA): lượng tử hóa 1,0173 mA / LSB
         QCOMPARE(store.trb(3, 5).frames, quint64(1));
         QCOMPARE(store.trb(3, 4).status, model::Status::NoData);
         QCOMPARE(store.count(model::Status::Ok), 1);
         QCOMPARE(store.count(model::Status::NoData), 20 * 8 - 1);
         QCOMPARE(updated.last().at(2).toBool(), true);          // lần đầu: đổi trạng thái
 
-        v[trbmon::kIdxTrbV] = 250;                              // vượt ngưỡng
+        v[trbmon::kIdxTrbV] = 250 * 0.4;                        // vượt ngưỡng
         rig.transport->inject(monitorFrame(3, 5, v));
         QCOMPARE(store.trb(3, 5).status, model::Status::Warning);
         QCOMPARE(store.trb(3, 5).alarms, QList<int>{trbmon::kIdxTrbV});
@@ -658,7 +694,7 @@ private slots:
 
         v = zeros(trbmon::kNumFields);
         v[trbmon::kIdxPg] = 0x0F;
-        v[trbmon::kIdxTrbV] = 150;
+        v[trbmon::kIdxTrbV] = 150 * 0.4;
         rig.transport->inject(monitorFrame(3, 5, v));
         QCOMPARE(store.trb(3, 5).status, model::Status::Ok);
         QCOMPARE(updated.last().at(2).toBool(), true);
@@ -935,7 +971,7 @@ private slots:
     void thresholdsPerDeviceFallBackToDefault()
     {
         model::Thresholds thr(&trbmon::table());
-        const int f = trbmon::kIdxTrbV;
+        const int f = trbmon::kIdxTrip0;    // trường không có hệ số quy đổi
         QVERIFY(!thr.get(1, 1, f).isSet());
         thr.setDefault(f, {10, 20});
         QCOMPARE(thr.get(1, 1, f).max, 20.0);
@@ -963,7 +999,7 @@ private slots:
         QString err;
         QVERIFY2(b.load(path, &err), qPrintable(err));
         QCOMPARE(b.getRaw(5, 5, trbmon::kIdxMcuTemp).max, 99.0);
-        QCOMPARE(b.get(19, 7, trbmon::kIdxTrbI).min, 11.0);
+        QCOMPARE(b.getRaw(19, 7, trbmon::kIdxTrbI).min, 11.0);
         QVERIFY(!b.get(19, 6, trbmon::kIdxTrbI).isSet());
 
         QFile bad(dir.filePath("bad.json"));
@@ -982,11 +1018,11 @@ private slots:
         QSignalSpy events(&engine, &services::AlarmEngine::alarmEvent);
 
         QList<double> v = zeros(trbmon::kNumFields);
-        v[trbmon::kIdxTrbV] = 150;
+        v[trbmon::kIdxTrbV] = 150 * 0.4;
         QVERIFY(engine.check(0, 0, v).isEmpty());
         QCOMPARE(events.size(), 0);
 
-        v[trbmon::kIdxTrbV] = 300;
+        v[trbmon::kIdxTrbV] = 300 * 0.4;
         QCOMPARE(engine.check(0, 0, v), QList<int>{trbmon::kIdxTrbV});
         QCOMPARE(events.size(), 1);
         QCOMPARE(events.last().at(3).toBool(), true);
@@ -994,11 +1030,11 @@ private slots:
         engine.check(0, 0, v);                                    // còn vượt: không lặp sự kiện
         QCOMPARE(events.size(), 1);
 
-        v[trbmon::kIdxTrbV] = 50;                                 // dưới min vẫn là vượt, không phát lại
+        v[trbmon::kIdxTrbV] = 50 * 0.4;                                 // dưới min vẫn là vượt, không phát lại
         QCOMPARE(engine.check(0, 0, v).size(), 1);
         QCOMPARE(events.size(), 1);
 
-        v[trbmon::kIdxTrbV] = 150;
+        v[trbmon::kIdxTrbV] = 150 * 0.4;
         QVERIFY(engine.check(0, 0, v).isEmpty());
         QCOMPARE(events.size(), 2);
         QCOMPARE(events.last().at(3).toBool(), false);
@@ -1172,8 +1208,8 @@ private slots:
         QCOMPARE(int(quint8(s.status.at(1500))), int(model::Status::Trip));
         QCOMPARE(int(quint8(s.status.at(1499))), int(model::Status::Ok));
         const proto::FieldTable &t = trbmon::table();
-        QCOMPARE(logfile::fieldValue(s, 123, t.fields().at(fV)), double(150 + (123 + 11) % 7));
-        QCOMPARE(logfile::fieldValue(s, 1999, t.fields().at(fPeriod)), double(1000 + 1999));    // trường 4 byte
+        QVERIFY(qAbs(logfile::fieldValue(s, 123, t.fields().at(fV)) - double(150 + (123 + 11) % 7)) <= 0.2 + 1e-9);   // TRB.V = raw × 0,4: lượng tử hóa 0,4 V
+        QVERIFY(qAbs(logfile::fieldValue(s, 1999, t.fields().at(fPeriod)) - double(1000 + 1999)) <= 0.01 + 1e-9);    // trường 4 byte, µs = raw / 50
         QCOMPARE(logfile::fieldValue(s, 1000, t.fields().at(fDebug)), double((1000 / 50) & 0xFF));
         QCOMPARE(d.events.size(), 4);
         QVERIFY(d.events.first().text.contains("sự kiện 0"));
