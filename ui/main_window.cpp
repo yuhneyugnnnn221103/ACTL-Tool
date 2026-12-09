@@ -834,8 +834,8 @@ QString MainWindow::trbTooltip(int mb, int trb) const
         trips << QStringLiteral("%1").arg(int(s.values.at(kIdxTrip0 + i)), 2, 16, QLatin1Char('0')).toUpper();
     t += QStringLiteral("\nCập nhật: %1 trước · %2 bản tin")
              .arg(elapsedText(QDateTime::currentMSecsSinceEpoch() - s.lastSeenMs)).arg(s.frames);
-    t += QStringLiteral("\nĐiện áp / dòng / nhiệt TRB (thô): %1 / %2 / %3")
-             .arg(s.values.at(kIdxTrbV)).arg(s.values.at(kIdxTrbI)).arg(s.values.at(kIdxTrbTemp));
+    t += QStringLiteral("\nĐiện áp / dòng / nhiệt TRB: %1 V / %2 mA / %3 °C")
+             .arg(s.values.at(kIdxTrbV), 0, 'f', 1).arg(s.values.at(kIdxTrbI), 0, 'f', 0).arg(s.values.at(kIdxTrbTemp), 0, 'f', 1);
     t += QStringLiteral("\nTrip code: ") + trips.join(' ');
     if (const int pg = pgFaultBits(s.values.at(kIdxPg))) {
         QStringList bad;

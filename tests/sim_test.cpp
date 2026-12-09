@@ -85,7 +85,7 @@ private slots:
         QCOMPARE(quint8(r.at(trbmon::kOffMb)), quint8(1));
         QCOMPARE(quint8(r.at(trbmon::kOffTrb)), quint8(6));
         const QList<double> v = trbmon::table().decode(r);
-        QVERIFY(v.at(trbmon::kIdxTrbV) >= 145 && v.at(trbmon::kIdxTrbV) <= 155);
+        QVERIFY(v.at(trbmon::kIdxTrbV) >= 27.5 && v.at(trbmon::kIdxTrbV) <= 28.5);   // V
         QCOMPARE(v.at(trbmon::kIdxInitAdar), 255.0);   // chưa có lệnh beam: cả 8 ADAR đã khởi tạo
         QCOMPARE(v.at(trbmon::kIdxPa), 0.0);           // chưa có lệnh điều khiển: PA tắt
         QCOMPARE(w.stats().polls, quint64(1));
@@ -111,7 +111,7 @@ private slots:
         w.trb(0, 1)->force(isen, 2500);
         w.trb(0, 1)->setTrip(0, 0x04);
         const QList<double> v = trbmon::table().decode(w.handle(asFrame(trbmon::buildPoll(0, 1))));
-        QCOMPARE(v.at(isen), 2500.0);
+        QVERIFY(qAbs(v.at(isen) - 2500.0) < 1.0);                       // mA: lượng tử hóa 1,0173 mA / LSB
         QCOMPARE(v.at(trbmon::kIdxTrip0), 4.0);
         const QList<double> other = trbmon::table().decode(w.handle(asFrame(trbmon::buildPoll(0, 0))));
         QVERIFY(other.at(isen) < 200);          // TRB khác không bị ảnh hưởng

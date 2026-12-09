@@ -91,6 +91,23 @@ Lưu ý khi vận hành:
 - Nạp FPGA (cả broadcast lẫn gửi riêng) gửi liên tục mọi gói, chỉ hỏi trạng thái `88` từng TRB một lượt sau gói cuối, nên lỗi ghi flash hay gói bị mất chỉ được phát hiện ở lượt hỏi đó (không thử gửi lại gói). Broadcast tác động tới mọi TRB. TRB lỗi cần nạp lại bằng chế độ gửi riêng.
 - Nạp STM32 chỉ cần một file `.bin` (≤ 639 KB). Firmware đang chạy không nhận firmware: app tự gửi ENTER_REC cho PSU để reset vào recovery, hỏi INFO tới khi slot `R`, rồi ERASE, BEGIN (17 byte, không còn version), SET_VERSION, DATA, END, COMMIT, chờ ~1 s rồi INFO (slot `A`) và GET_VERSION để đối chiếu. **Version là chuỗi ASCII = tên file `.bin` bỏ đuôi** (tối đa 32 ký tự, ký tự lạ đổi thành `_` có cảnh báo, dài hơn thì từ chối); cột Version ở tab STM32 hiện chuỗi đọc bằng GET_VERSION ("(chưa đặt)" nếu rỗng). Cần firmware PSU mới (nạp lại cả bootloader và app). PSU đã ở recovery sẵn (board mới, app hỏng) thì bỏ qua ENTER_REC; app treo thì cấp nguồn lại PSU rồi nạp (INFO được hỏi lặp lại để bắt cửa sổ 300 ms đầu). Không có ROLLBACK: muốn về bản cũ thì nạp lại file cũ.
 
+**Công thức quy đổi giám sát TRB** (theo sheet "Bản tin giám sát TRB" của file Tổng hợp bản tin; trang Chi tiết TRB, tooltip, ngưỡng và đồ thị Xem log đều hiện giá trị đã quy đổi, tên trường ghi đơn vị):
+
+| Trường | Công thức | Đơn vị |
+|---|---|---|
+| I SEN1..8 (mỗi TRM) | `raw × 2500 / 4096 / 0,6` (shunt 30 mΩ × INA4290 20 V/V; ≈ 1,0173 mA/LSB) | mA |
+| DET1..8 (ADC detector) | `raw × 2,5 / 4096` (AD7490, VREF 2,5 V, 12 bit) | V |
+| TEMP1..4 (mỗi TRM), TEMP MCU | `signed16(raw) × 0,0078125` (TMP117) | °C |
+| I PA1..4 | `raw × 2500 / 4096 / 0,337` (IMON 246 µA/A × 1,37 kΩ; ≈ 1,8110 mA/LSB) | mA |
+| I LNA | `raw × 2500 / 4096 / 2` (0,1 Ω × 20 V/V; ≈ 0,3052 mA/LSB) | mA |
+| TRB.V (điện áp TRB) | `raw × 0,4` (LTC4260 SOURCE, mã 8 bit ở byte thấp) | V |
+| TRB.I (dòng TRB) | `raw × 50` (LTC4260 SENSE 0,3 mV/LSB trên 6 mΩ) | mA |
+| TEMP POWER (SHT31) | `-45 + 175 × raw / 65535` | °C |
+| HUMIDITY POWER (SHT31) | `100 × raw / 65535` | % |
+| PERIOD / PULSE TXEN, BEAMSYNC | `raw × 20 ns = raw / 50` (clock 50 MHz); tần số = 50000 / raw kHz; PULSE bão hòa FFFF = 1,31 ms | µs |
+
+Trip code, trạng thái, bộ đếm bản tin lỗi và các trường debug giữ giá trị thô. Cấu hình và `thresholds.json` vẫn lưu/nhập **số thô**; ngưỡng được quy đổi cùng công thức khi so sánh và hiển thị. File `.alog` lưu byte thô, quy đổi lúc vẽ nên log cũ cũng hiện đúng đơn vị. Công suất detector (dBm) cần bảng calib riêng nên chỉ hiện điện áp.
+
 ## File cấu hình và dữ liệu
 
 Các file nằm cạnh file chạy và được tạo ở lần chạy đầu.
@@ -186,7 +203,7 @@ Gateway hỏi `AB CD 23 23 MB TRB 00 00 CRC E1 E2`, giả lập trả khung giá
 
 - PSU: ACK cho lệnh điều khiển, công thức quy đổi và dấu của giá trị 3 byte, định dạng RTC (mili giây 1 byte), tách bit các thanh ghi XDP/ADS/INA.
 - ACK cho lệnh điều khiển TRB.
-- Công thức quy đổi giá trị thô sang đơn vị vật lý cho TRB; hiện hiển thị số thô.
+- Công thức quy đổi của các trường TRB còn lại (bộ đếm, trạng thái, debug) nếu có.
 - Trạng thái "Đang nạp" trên lưới tổng quan khi nạp FPGA.
 
 Mỗi lệnh điều khiển (TRB `A2` 14 byte, TRB `14` 17 byte, beam 42 byte, PSU `01 01` 13 byte) là một bản tin độc lập, xem `docs/control_frame.md`.
