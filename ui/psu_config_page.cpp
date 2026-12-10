@@ -77,6 +77,7 @@ QWidget *PsuConfigPage::buildContent()
     m_table->setAlternatingRowColors(true);
     m_table->setHorizontalHeaderLabels({QStringLiteral("Nhóm"), QStringLiteral("Trường"),
                                         QStringLiteral("Trên PSU"), QStringLiteral("Giá trị mới")});
+    m_table->horizontalHeaderItem(ColNew)->setToolTip(QStringLiteral("Thanh ghi (hiện dạng 0x...): nhập hexa 0x... hoặc số nguyên.\nCác giá trị khác (ngưỡng...): nhập số nguyên."));
     m_table->verticalHeader()->hide();
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -98,17 +99,20 @@ QWidget *PsuConfigPage::buildContent()
     connect(m_group, &QComboBox::currentIndexChanged, this, &PsuConfigPage::applyGroupFilter);
     connect(m_table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *it) {
         if (m_updating || it->column() != ColNew) return;
-        // Nhận số thập phân hoặc 0x..; sai hoặc vượt độ rộng trường thì trả về 0.
-        const int size = psucfg::table().fields().at(it->row()).size;
-        const qulonglong max = (1ull << (8 * size)) - 1;
-        bool ok = false;
-        const qulonglong v = it->text().trimmed().toULongLong(&ok, 0);
+        // Thanh ghi: nhập hexa 0x... hoặc số nguyên; các giá trị khác: số nguyên (trường có dấu nhận số âm). Sai hoặc vượt độ rộng trường thì trả về 0.
+        const Field &f = psucfg::table().fields().at(it->row());
+        double v = 0;
+        const bool ok = parseFieldInput(f, it->text(), v);
         m_updating = true;
-        it->setText(format(it->row(), ok && v <= max ? double(v) : 0));
+        it->setText(format(it->row(), ok ? v : 0));
         m_updating = false;
-        if (!ok || v > max)
+        if (!ok) {
+            const int bits = 8 * f.size;
+            const QString range = f.isSigned ? QStringLiteral("từ %1 đến %2").arg(-(1ll << (bits - 1))).arg((1ll << (bits - 1)) - 1)
+                                              : QStringLiteral("từ 0 đến %1").arg((1ull << bits) - 1);
             QMessageBox::warning(this, QStringLiteral("Giá trị không hợp lệ"),
-                                 QStringLiteral("Trường này nhận giá trị từ 0 đến %1.").arg(max));
+                                 QStringLiteral("Trường này nhận giá trị %1%2.").arg(range, f.hex ? QStringLiteral(" (số nguyên hoặc hexa dạng 0x...)") : QString()));
+        }
         m_hasNew = true;
         m_ctx.auth->touch();
         refreshDiff();
@@ -250,13 +254,15 @@ void PsuConfigPage::setBusy(bool busy)
 QString PsuConfigPage::format(int row, double v) const
 {
     const Field &f = psucfg::table().fields().at(row);
-    return f.hex ? QStringLiteral("0x%1").arg(qulonglong(v), f.size * 2, 16, QLatin1Char('0')).toUpper().replace("0X", "0x")
-                 : QString::number(qulonglong(v));
+    if (f.hex) return QStringLiteral("0x%1").arg(qulonglong(v), f.size * 2, 16, QLatin1Char('0')).toUpper().replace("0X", "0x");
+    return f.isSigned ? QString::number(qlonglong(v)) : QString::number(qulonglong(v));
 }
 
 double PsuConfigPage::parseCell(int row) const
 {
-    return double(m_table->item(row, ColNew)->text().trimmed().toULongLong(nullptr, 0));
+    double v = 0;
+    parseFieldInput(psucfg::table().fields().at(row), m_table->item(row, ColNew)->text(), v);
+    return v;
 }
 
 void PsuConfigPage::selectDevice(int addr)

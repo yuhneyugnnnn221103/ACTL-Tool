@@ -574,6 +574,33 @@ private slots:
         QCOMPARE(cmds.mid(loads), (QList<quint8>{0x88, 0x88}));     // rồi mới hỏi từng TRB
     }
 
+    // Cấu hình PSU: thanh ghi nhập được hexa 0x... hoặc số nguyên; số 0 đứng đầu là thập phân; trường có dấu nhận số âm.
+    void psuConfigInputParsing()
+    {
+        const auto &t = proto::psucfg::table();
+        const proto::Field *reg = nullptr, *thr = nullptr, *cur = nullptr;
+        for (const proto::Field &f : t.fields()) {
+            if (!reg && f.hex && f.size == 2) reg = &f;
+            if (!thr && !f.hex && !f.isSigned && f.size == 2) thr = &f;
+            if (!cur && f.isSigned) cur = &f;
+        }
+        QVERIFY(reg && thr && cur);
+        double v = -1;
+        QVERIFY(proto::parseFieldInput(*reg, "0x1A2B", v)); QCOMPARE(v, 6699.0);
+        QVERIFY(proto::parseFieldInput(*reg, "6699", v));   QCOMPARE(v, 6699.0);
+        QVERIFY(!proto::parseFieldInput(*reg, "0x10000", v));
+        QVERIFY(proto::parseFieldInput(*thr, "010", v));    QCOMPARE(v, 10.0);   // không phải bát phân
+        QVERIFY(proto::parseFieldInput(*thr, " 65535 ", v)); QCOMPARE(v, 65535.0);
+        QVERIFY(!proto::parseFieldInput(*thr, "65536", v));
+        QVERIFY(!proto::parseFieldInput(*thr, "-1", v));
+        QVERIFY(!proto::parseFieldInput(*thr, "abc", v));
+        QVERIFY(!proto::parseFieldInput(*thr, "", v));
+        QVERIFY(proto::parseFieldInput(*cur, "-5", v));     QCOMPARE(v, -5.0);   // 24 bit có dấu
+        QVERIFY(proto::parseFieldInput(*cur, "0xFFFFFF", v)); QCOMPARE(v, -1.0);
+        QVERIFY(!proto::parseFieldInput(*cur, "8388608", v));
+        QVERIFY(proto::parseFieldInput(*cur, "-8388608", v)); QCOMPARE(v, -8388608.0);
+    }
+
     // Nạp code ACTL: cùng bản tin như TRB nhưng DEV = 0x06, địa chỉ 00 00, luôn gửi riêng (không broadcast).
     void actlOtaUsesDevice06AndAddressZero()
     {
