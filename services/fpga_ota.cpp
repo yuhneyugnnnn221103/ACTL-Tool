@@ -8,7 +8,8 @@ using fpgaota::kBroadcast;
 
 bool FpgaOta::registerFrames(core::FrameRegistry &registry) { return registry.add(fpgaota::replySpec()); }
 
-FpgaOta::FpgaOta(core::Link *link, QObject *parent) : QObject(parent), m_link(link)
+FpgaOta::FpgaOta(core::Link *link, gwhdr::Device dev, QObject *parent)
+    : QObject(parent), m_link(link), m_dev(dev), m_noun(dev == gwhdr::Actl ? QStringLiteral("ACTL") : QStringLiteral("TRB"))
 {
     connect(link, &core::Link::requestFinished, this, &FpgaOta::onRequestFinished);
     connect(&m_timer, &QTimer::timeout, this, [this] {
@@ -24,7 +25,7 @@ FpgaOta::FpgaOta(core::Link *link, QObject *parent) : QObject(parent), m_link(li
             m_phase = Phase::Verify;
             emit phaseChanged(QStringLiteral("Hỏi trạng thái sau boot"));
             m_node = -1;
-            if (nextNode(false)) query(); else finish(QStringLiteral("Không có TRB nào để xác nhận"));
+            if (nextNode(false)) query(); else finish(QStringLiteral("Không có %1 nào để xác nhận").arg(m_noun));
         }
     });
 }
@@ -54,7 +55,7 @@ bool FpgaOta::nextNode(bool onlyUsable)
 void FpgaOta::query()
 {
     core::Request r;
-    r.data = gwhdr::add(gwhdr::Trb, fpgaota::buildQuery(m_nodes.at(m_node).dev.first, m_nodes.at(m_node).dev.second));
+    r.data = gwhdr::add(m_dev, fpgaota::buildQuery(m_nodes.at(m_node).dev.first, m_nodes.at(m_node).dev.second));
     r.replyCmd = fpgaota::replyCmd();
     r.timeoutMs = 200;
     r.retries = kMaxTries;
@@ -64,7 +65,7 @@ void FpgaOta::query()
 void FpgaOta::send(const QByteArray &frame, int gapMs, bool wait)
 {
     core::Request r;
-    r.data = gwhdr::add(gwhdr::Trb, frame);   // mọi khung nạp FPGA đều gửi cho TRB
+    r.data = gwhdr::add(m_dev, frame);   // DEV: TRB hoặc ACTL
     r.gapMs = gapMs;
     const quint64 id = m_link->send(r);
     if (wait) m_waitId = id;
@@ -110,8 +111,9 @@ void FpgaOta::checkOnline()
 void FpgaOta::erase(const Options &options)
 {
     if (busy()) return;
-    if (countUsable() == 0) { emit finished(QStringLiteral("Không có TRB nào trực tuyến, hãy kiểm tra kết nối trước")); return; }
+    if (countUsable() == 0) { emit finished(QStringLiteral("Không có %1 nào trực tuyến, hãy kiểm tra kết nối trước").arg(m_noun)); return; }
     m_opt = options;
+    if (m_dev == gwhdr::Actl) m_opt.broadcast = false;   // chỉ có một ACTL, địa chỉ 00
     m_erased = false;
 
     if (m_opt.broadcast) {
@@ -136,9 +138,10 @@ void FpgaOta::skipEraseWait()
 void FpgaOta::load(const QByteArray &firmware, const Options &options)
 {
     if (busy() || firmware.isEmpty()) return;
-    if (countUsable() == 0) { emit finished(QStringLiteral("Không có TRB nào trực tuyến, hãy kiểm tra kết nối trước")); return; }
+    if (countUsable() == 0) { emit finished(QStringLiteral("Không có %1 nào trực tuyến, hãy kiểm tra kết nối trước").arg(m_noun)); return; }
     m_firmware = firmware;
     m_opt = options;
+    if (m_dev == gwhdr::Actl) m_opt.broadcast = false;   // chỉ có một ACTL, địa chỉ 00
     m_erased = false; // mỗi lần nạp cần một lần xóa mới
     m_totalPackets = (firmware.size() + fpgaota::kChunk - 1) / fpgaota::kChunk;
     m_packet = 0;
@@ -154,7 +157,7 @@ void FpgaOta::loadPacket()
         m_phase = Phase::PostCheck;
         emit phaseChanged(QStringLiteral("Hỏi trạng thái sau khi nạp"));
         m_node = -1;
-        if (nextNode(false)) query(); else finish(QStringLiteral("Không còn TRB nào"));
+        if (nextNode(false)) query(); else finish(QStringLiteral("Không còn %1 nào").arg(m_noun));
         return;
     }
     if (m_packet == 0) emit phaseChanged(QStringLiteral("Đang nạp %1 gói").arg(m_totalPackets));
@@ -178,6 +181,7 @@ void FpgaOta::bootAndVerify(const Options &options)
 {
     if (busy() || m_nodes.isEmpty()) return;
     m_opt = options;
+    if (m_dev == gwhdr::Actl) m_opt.broadcast = false;   // chỉ có một ACTL, địa chỉ 00
     if (m_opt.broadcast) {
         send(fpgaota::buildBoot(kBroadcast, kBroadcast), 0, false);
     } else {
@@ -221,7 +225,7 @@ void FpgaOta::onRequestFinished(quint64 id, bool ok, const core::Frame &reply)
         emit nodeChanged(m_node);
         emit progress(m_node + 1, m_nodes.size());
         if (++m_node < m_nodes.size()) { query(); break; }
-        finish(QStringLiteral("%1 / %2 TRB trực tuyến").arg(countUsable()).arg(m_nodes.size()));
+        finish(QStringLiteral("%1 / %2 %3 trực tuyến").arg(countUsable()).arg(m_nodes.size()).arg(m_noun));
         break;
 
     case Phase::Load:
@@ -236,7 +240,7 @@ void FpgaOta::onRequestFinished(quint64 id, bool ok, const core::Frame &reply)
         emit nodeChanged(m_node);
         if (nextNode(false)) { query(); break; }
         if (writeVersions()) break;
-        finish(QStringLiteral("Nạp xong: %1 TRB tốt, %2 TRB lỗi").arg(countUsable()).arg(m_nodes.size() - countUsable()));
+        finish(QStringLiteral("Nạp xong: %1 %3 tốt, %2 %3 lỗi").arg(countUsable()).arg(m_nodes.size() - countUsable()).arg(m_noun));
         break;
 
     case Phase::WriteVersion: { // đọc lại version vừa ghi
@@ -247,8 +251,8 @@ void FpgaOta::onRequestFinished(quint64 id, bool ok, const core::Frame &reply)
         else n.note += QStringLiteral("; đã ghi version %1").arg(fpgaota::versionText(st.version));
         emit nodeChanged(m_node);
         if (nextNode(true)) { query(); break; }
-        finish(QStringLiteral("Nạp xong: %1 TRB tốt, %2 TRB lỗi; đã ghi version %3")
-                   .arg(countUsable()).arg(m_nodes.size() - countUsable()).arg(fpgaota::versionText(m_opt.version)));
+        finish(QStringLiteral("Nạp xong: %1 %4 tốt, %2 %4 lỗi; đã ghi version %3")
+                   .arg(countUsable()).arg(m_nodes.size() - countUsable()).arg(fpgaota::versionText(m_opt.version), m_noun));
         break;
     }
 
@@ -257,7 +261,7 @@ void FpgaOta::onRequestFinished(quint64 id, bool ok, const core::Frame &reply)
         else if (st.code != 0) failNode(QStringLiteral("Sau boot: ") + fpgaota::errorText(st.code));
         else if (!m_nodes.at(m_node).failed) { m_nodes[m_node].note = QStringLiteral("Boot xong, không lỗi"); emit nodeChanged(m_node); }
         if (nextNode(false)) { query(); break; }
-        finish(QStringLiteral("Boot xong: %1 TRB tốt, %2 TRB lỗi").arg(countUsable()).arg(m_nodes.size() - countUsable()));
+        finish(QStringLiteral("Boot xong: %1 %3 tốt, %2 %3 lỗi").arg(countUsable()).arg(m_nodes.size() - countUsable()).arg(m_noun));
         break;
 
     default:

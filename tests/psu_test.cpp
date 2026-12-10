@@ -574,6 +574,44 @@ private slots:
         QCOMPARE(cmds.mid(loads), (QList<quint8>{0x88, 0x88}));     // rồi mới hỏi từng TRB
     }
 
+    // Nạp code ACTL: cùng bản tin như TRB nhưng DEV = 0x06, địa chỉ 00 00, luôn gửi riêng (không broadcast).
+    void actlOtaUsesDevice06AndAddressZero()
+    {
+        namespace fo = proto::fpgaota;
+        core::FrameRegistry registry;
+        services::FpgaOta::registerFrames(registry);
+        auto *tp = new FakeTransport;
+        core::Link link("service", tp, &registry);
+        link.start();
+        QByteArray status(40, '\0');
+        status[2] = status[3] = char(0x99);
+        status[38] = char(0xE1); status[39] = char(0xE2);
+        core::seal(status, 4);
+        tp->onWrite = [&](const QByteArray &d) { if (d.size() == 272 && quint8(d[2]) == 0x06 && quint8(d[5]) == 0x88) tp->injectLater(status); };
+
+        services::FpgaOta ota(&link, proto::gwhdr::Actl);
+        ota.setNodes({{0, 0}});
+        ota.checkOnline();
+        QTRY_VERIFY(!ota.busy());
+        QVERIFY(ota.nodes().at(0).online);
+
+        services::FpgaOta::Options o;
+        o.broadcast = true;                                      // bị bỏ qua với ACTL
+        o.packetGapMs = 0;
+        tp->written.clear();
+        ota.load(QByteArray(300, 'x'), o);
+        QTRY_VERIFY_WITH_TIMEOUT(!ota.busy(), 3000);
+        QVERIFY(!tp->written.isEmpty());
+        for (const QByteArray &d : tp->written) {
+            QCOMPARE(quint8(d[2]), quint8(0x06));                // DEV = ACTL
+            QCOMPARE((quint8(d[3]) << 8) | quint8(d[4]), d.size());   // LEN = tổng độ dài khung
+            const QByteArray raw = d.left(2) + d.mid(5);              // bỏ DEV + LEN
+            QCOMPARE(quint8(raw[4]), quint8(0x00));              // địa chỉ 00 00
+            QCOMPARE(quint8(raw[5]), quint8(0x00));
+        }
+        QCOMPARE(quint8(tp->written.first()[5]), quint8(0x55));
+    }
+
     // Trình tự mới: INFO (app, slot A) -> ENTER_REC -> hỏi INFO tới khi slot R -> ERASE -> BEGIN -> DATA... -> END -> COMMIT.
     void stmOtaEntersRecoveryThenErasesAndFlashes()
     {

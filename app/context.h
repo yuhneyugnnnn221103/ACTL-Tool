@@ -34,10 +34,11 @@ struct AppContext {
     services::ModeControl *modeControl = nullptr;   // gửi mode Normal / Debug cho ACTL (chọn luồng nhận lệnh điều khiển)
     services::PsuConfig *psuConfig = nullptr;
     services::FpgaOta *fpgaOta = nullptr;
+    services::FpgaOta *actlOta = nullptr;   // nạp code cho ACTL (DEV 0x06, địa chỉ 00)
     services::StmOta *stmOta = nullptr;
     services::LogRecorder *logger = nullptr;   // nullptr khi tắt log
     ui::Auth *auth = nullptr;
 
     // Các chức năng hỏi-đáp (cấu hình, nạp code) dùng chung một hàng đợi, mỗi lúc chỉ một chức năng được chạy.
-    bool serviceBusy() const { return trbConfig->busy() || fpgaOta->busy() || stmOta->busy() || psuConfig->busy(); }
+    bool serviceBusy() const { return trbConfig->busy() || fpgaOta->busy() || actlOta->busy() || stmOta->busy() || psuConfig->busy(); }
 };

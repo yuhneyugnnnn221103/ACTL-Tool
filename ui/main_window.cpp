@@ -219,6 +219,7 @@ MainWindow::MainWindow(const AppContext &ctx, QWidget *parent)
                  LogPsuMonitor);
     });
     connect(ctx.fpgaOta, &services::FpgaOta::finished, this, [this](const QString &s) { logEvent(tagged(EventKind::Ota, QStringLiteral("Nạp FPGA: ") + s), LogFirmware); });
+    connect(ctx.actlOta, &services::FpgaOta::finished, this, [this](const QString &s) { logEvent(tagged(EventKind::Ota, QStringLiteral("Nạp ACTL: ") + s), LogFirmware); });
     connect(ctx.stmOta, &services::StmOta::deviceFinished, this, [this](int addr, bool ok, const QString &m) {
         logEvent(tagged(ok ? EventKind::Ota : EventKind::Err,
                          QStringLiteral("Nạp STM32 PSU %1: %2%3").arg(proto::psuaddr::displayNo(addr)).arg(ok ? QString() : QStringLiteral("LỖI, "), m)), LogFirmware);

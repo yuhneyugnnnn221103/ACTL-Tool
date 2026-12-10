@@ -84,8 +84,10 @@ int main(int argc, char *argv[])
     services::TrbCalib trbCalib(ctx.monitorLink);
     ctx.trbCalib = &trbCalib;
     services::FpgaOta fpgaOta(ctx.monitorLink);
+    services::FpgaOta actlOta(ctx.monitorLink, proto::gwhdr::Actl);
     services::StmOta stmOta(ctx.monitorLink);
     ctx.fpgaOta = &fpgaOta;
+    ctx.actlOta = &actlOta;
     ctx.stmOta = &stmOta;
     ui::Auth auth(cfg.passwordHash, cfg.lockMinutes);
     ctx.trbControl = &trbControl;

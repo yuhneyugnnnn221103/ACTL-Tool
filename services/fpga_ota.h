@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/link.h"
 #include "../proto/fpga_ota_proto.h"
+#include "../proto/gateway_header_proto.h"
 #include <QPair>
 
 namespace services {
@@ -31,7 +32,9 @@ public:
     };
 
     static bool registerFrames(core::FrameRegistry &registry);
-    explicit FpgaOta(core::Link *link, QObject *parent = nullptr);
+    explicit FpgaOta(core::Link *link, QObject *parent = nullptr) : FpgaOta(link, proto::gwhdr::Trb, parent) {}
+    // dev = thiết bị đích ghi vào byte DEV: Trb (mặc định) hoặc Actl (nạp code cho ACTL: chỉ một thiết bị, địa chỉ 00 00, không broadcast).
+    FpgaOta(core::Link *link, proto::gwhdr::Device dev, QObject *parent = nullptr);
 
     bool busy() const { return m_phase != Phase::Idle; }
     const QList<Node> &nodes() const { return m_nodes; }
@@ -67,6 +70,8 @@ private:
     int countUsable() const;
 
     core::Link *m_link;
+    proto::gwhdr::Device m_dev;
+    QString m_noun;   // "TRB" hoặc "ACTL" trong thông báo
     QList<Node> m_nodes;
     Options m_opt;
     QByteArray m_firmware;

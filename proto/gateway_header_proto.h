@@ -2,7 +2,7 @@
 // Phần đầu thêm cho MỌI bản tin PC -> Gateway trên đường Ethernet (điều khiển TRB / PSU, beam, cấu hình, nạp code, Calib), để Gateway biết chuyển cho
 // loại thiết bị nào và biết độ dài trọn khung (không còn khung điều khiển tổng 107 byte có mask: mỗi lệnh là một bản tin độc lập):
 //   [AB CD][DEV][LEN 2B, big-endian][CMD ...][...][CRC][E1 E2]
-//   DEV: 0x01 = TRB, 0x02 = PSU, 0x03 = TRSU (sau này).
+//   DEV: 0x01 = TRB, 0x02 = PSU, 0x03 = TRSU (sau này), 0x06 = ACTL (nạp code cho chính ACTL, địa chỉ trong khung = 00).
 //   LEN: tổng độ dài của cả khung SAU KHI chèn (tính cả AB CD, DEV, LEN, CMD ... E1 E2).
 //   CRC vẫn tính từ byte địa chỉ như khung gốc (DEV và LEN không nằm trong CRC), nên không đổi khi Gateway bỏ 3 byte này đi để ghép lại khung gốc gửi xuống thiết bị.
 // Riêng bản tin beam RDPU (42 byte = 3 khung 14 byte nối nhau, mỗi khung có AB CD riêng) KHÔNG chèn vào giữa mà đặt thêm 5 byte đứng TRƯỚC toàn bộ 42 byte:
@@ -13,7 +13,7 @@
 
 namespace proto::gwhdr {
 
-enum Device : quint8 { Trb = 0x01, Psu = 0x02, Trsu = 0x03 };
+enum Device : quint8 { Trb = 0x01, Psu = 0x02, Trsu = 0x03, Actl = 0x06 };   // Actl: nạp code cho chính ACTL (strip() và Unwrapper không nhận 06, vì TYPE 06 còn là bản tin mode)
 constexpr int kOffDevice = 2;
 constexpr int kExtra = 3;                  // DEV + LEN(2)
 constexpr quint8 kTypeBeam = 0x05;         // TYPE của bản tin beam RDPU

@@ -50,6 +50,7 @@ FirmwarePage::FirmwarePage(const AppContext &ctx, QWidget *parent) : QWidget(par
 {
     auto *tabs = new QTabWidget;
     tabs->addTab(buildFpgaTab(), QStringLiteral("FPGA trên TRB"));
+    tabs->addTab(buildActlTab(), QStringLiteral("ACTL"));
     tabs->addTab(buildStmTab(), QStringLiteral("STM32 trên PSU"));
 
     auto *l = new QVBoxLayout(this);
@@ -324,6 +325,169 @@ void FirmwarePage::fpgaSetBusy(bool busy)
     for (QPushButton *b : m_fpgaActions) b->setEnabled(!busy);
     m_fpgaSkip->setEnabled(busy);
     m_fpgaCancel->setEnabled(busy);
+}
+
+// ============================ ACTL ============================
+// Cùng bản tin và cùng quy trình với FPGA trên TRB, khác: chỉ có một ACTL nên địa chỉ trong bản tin luôn là 00 (không chọn thiết bị,
+// không broadcast) và byte DEV gửi xuống là 0x06.
+
+QWidget *FirmwarePage::buildActlTab()
+{
+    m_actlTable = makeTable({QStringLiteral("Thiết bị"), QStringLiteral("Kết quả"), QStringLiteral("CODE"),
+                             QStringLiteral("STAT"), QStringLiteral("BOOTSTS"), QStringLiteral("WBSTAR"), QStringLiteral("Phiên bản code")}, 1);
+    m_actlTable->item(0, 0)->setText(QStringLiteral("ACTL"));
+    m_actlTable->setMaximumHeight(m_actlTable->horizontalHeader()->height() + 2 * m_actlTable->rowHeight(0) + 4);
+
+    auto *file = new QLineEdit;
+    file->setReadOnly(true);
+    auto *fileInfo = new QLabel;
+    auto *browse = new QPushButton(QStringLiteral("Chọn file .bin…"));
+    theme::setRole(browse, "secondary");
+    connect(browse, &QPushButton::clicked, this, [=] {
+        const QByteArray d = pickFile(this, file, fileInfo);
+        if (d.isEmpty()) return;
+        const quint32 v = proto::fpgaota::versionFromFileName(file->text());
+        m_actlImage = d;
+        m_actlVersion = proto::fpgaota::versionBytes(v);
+        fileInfo->setText(v ? fileInfo->text() + QStringLiteral(", version %1").arg(v)
+                            : fileInfo->text() + QStringLiteral(", tên file không phải số nguyên dương (≤ 4294967294): sẽ KHÔNG ghi version"));
+    });
+
+    m_actlEraseMin = new QSpinBox;
+    m_actlEraseMin->setRange(0, 30);
+    m_actlEraseMin->setValue(m_ctx.settings.fpgaEraseWaitSec / 60);
+    m_actlEraseMin->setSuffix(QStringLiteral(" phút"));
+    m_actlGap = new QSpinBox;
+    m_actlGap->setRange(0, 1000);
+    m_actlGap->setValue(m_ctx.settings.fpgaPacketGapMs);
+    m_actlGap->setSuffix(QStringLiteral(" ms"));
+    m_actlBootDelay = new QSpinBox;
+    m_actlBootDelay->setRange(0, 600);
+    m_actlBootDelay->setValue(m_ctx.settings.fpgaBootWaitSec);
+    m_actlBootDelay->setSuffix(QStringLiteral(" s"));
+
+    auto options = [this] {
+        FpgaOta::Options o;
+        o.broadcast = false;
+        o.eraseWaitSec = m_actlEraseMin->value() * 60;
+        o.packetGapMs = m_actlGap->value();
+        o.bootWaitMs = m_actlBootDelay->value() * 1000;
+        o.version = m_actlVersion;
+        return o;
+    };
+    auto button = [this](const QString &text, auto slot) {
+        auto *b = new QPushButton(text);
+        connect(b, &QPushButton::clicked, this, slot);
+        m_actlActions << b;
+        return b;
+    };
+    FpgaOta *ota = m_ctx.actlOta;
+
+    auto *check = button(QStringLiteral("1. Kiểm tra kết nối"), [=] {
+        if (!ready()) return;
+        for (int c = 1; c < m_actlTable->columnCount(); ++c) m_actlTable->item(0, c)->setText({});
+        ota->setNodes({{0, 0}});
+        actlSetBusy(true);
+        ota->checkOnline();
+    });
+    auto *erase = button(QStringLiteral("2. Xóa flash"), [=] {
+        if (!ready()) return;
+        if (ota->nodes().isEmpty()) { QMessageBox::information(this, QStringLiteral("Nạp ACTL"), QStringLiteral("Hãy chạy bước 1 trước.")); return; }
+        if (!yes(this, QStringLiteral("Xóa flash"), QStringLiteral("Xóa vùng flash cập nhật của ACTL?"))) return;
+        if (!m_ctx.auth->unlock(this)) return;
+        actlSetBusy(true);
+        ota->erase(options());
+    });
+    auto *load = button(QStringLiteral("3. Nạp code"), [=] {
+        if (!ready()) return;
+        if (m_actlImage.isEmpty()) { QMessageBox::information(this, QStringLiteral("Nạp ACTL"), QStringLiteral("Chưa chọn file .bin.")); return; }
+        if (ota->nodes().isEmpty()) { QMessageBox::information(this, QStringLiteral("Nạp ACTL"), QStringLiteral("Hãy chạy bước 1 trước.")); return; }
+        QString text = QStringLiteral("Nạp %1 byte (%2) cho ACTL?").arg(m_actlImage.size())
+                           .arg(proto::fpgaota::versionValue(m_actlVersion) ? QStringLiteral("version %1").arg(proto::fpgaota::versionText(m_actlVersion)) : QStringLiteral("không ghi version"));
+        if (!ota->erased()) text += QStringLiteral("\n\nChưa xóa flash ở bước 2 (hoặc đã nạp xong lần trước). Nạp lên vùng chưa xóa có thể ghi sai.");
+        if (!yes(this, QStringLiteral("Nạp code"), text)) return;
+        if (!m_ctx.auth->unlock(this)) return;
+        actlSetBusy(true);
+        ota->load(m_actlImage, options());
+    });
+    auto *boot = button(QStringLiteral("4. Boot và xác nhận"), [=] {
+        if (!ready() || ota->nodes().isEmpty()) return;
+        QString text = QStringLiteral("Gửi lệnh boot ACTL sang bitstream mới?");
+        if (ota->nodes().at(0).failed) text += QStringLiteral("\n\nACTL báo lỗi khi nạp.");
+        if (!yes(this, QStringLiteral("Boot"), text)) return;
+        if (!m_ctx.auth->unlock(this)) return;
+        actlSetBusy(true);
+        ota->bootAndVerify(options());
+    });
+    m_actlSkip = new QPushButton(QStringLiteral("Bỏ qua thời gian chờ xóa"));
+    m_actlCancel = new QPushButton(QStringLiteral("Hủy"));
+    connect(m_actlSkip, &QPushButton::clicked, this, [ota] { ota->skipEraseWait(); });
+    connect(m_actlCancel, &QPushButton::clicked, this, [ota] { ota->cancel(); });
+    m_actlPhase = new QLabel;
+    m_actlProgress = new QProgressBar;
+    m_actlProgress->setMaximum(1);
+    m_actlProgress->setValue(0);
+
+    auto *fileRow = new QHBoxLayout;
+    fileRow->addWidget(file, 1);
+    fileRow->addWidget(fileInfo);
+    fileRow->addWidget(browse);
+    auto *form = new QFormLayout;
+    form->addRow(QStringLiteral("Bitstream"), fileRow);
+    form->addRow(QStringLiteral("Thiết bị"), new QLabel(QStringLiteral("ACTL: chỉ một thiết bị, địa chỉ 00, DEV 0x06 (không broadcast)")));
+    form->addRow(QStringLiteral("Chờ sau khi xóa flash"), m_actlEraseMin);
+    form->addRow(QStringLiteral("Nghỉ giữa các gói"), m_actlGap);
+    form->addRow(QStringLiteral("Thời gian chờ boot"), m_actlBootDelay);
+    auto *buttons = new QHBoxLayout;
+    for (QPushButton *b : {check, erase, load, boot, m_actlSkip, m_actlCancel}) buttons->addWidget(b);
+    theme::setRole(erase, "danger");
+    theme::setRole(load, "danger");
+    theme::setRole(boot, "danger");
+    theme::setRole(m_actlSkip, "secondary");
+    theme::setRole(m_actlCancel, "secondary");
+    buttons->addWidget(m_actlProgress, 1);
+
+    auto *w = new QWidget;
+    auto *l = new QVBoxLayout(w);
+    l->addLayout(form);
+    l->addLayout(buttons);
+    l->addWidget(m_actlPhase);
+    l->addWidget(m_actlTable);
+    l->addStretch(1);
+    actlSetBusy(false);
+
+    connect(ota, &FpgaOta::nodeChanged, this, [this] { actlShowNode(); });
+    connect(ota, &FpgaOta::phaseChanged, m_actlPhase, &QLabel::setText);
+    connect(ota, &FpgaOta::progress, this, [this](int done, int total) {
+        m_actlProgress->setMaximum(qMax(1, total));
+        m_actlProgress->setValue(done);
+    });
+    connect(ota, &FpgaOta::finished, this, [this] {
+        actlSetBusy(false);
+        actlShowNode();
+    });
+    return w;
+}
+
+void FirmwarePage::actlShowNode()
+{
+    if (m_ctx.actlOta->nodes().isEmpty()) return;
+    const FpgaOta::Node &n = m_ctx.actlOta->nodes().at(0);
+    m_actlTable->item(0, 1)->setText(n.note);
+    m_actlTable->item(0, 1)->setBackground(n.failed || !n.online ? QBrush(QColor(0xF09595)) : QBrush(QColor(0xC0DD97)));
+    if (!n.online) return;
+    m_actlTable->item(0, 2)->setText(QStringLiteral("0x%1").arg(n.status.code, 2, 16, QLatin1Char('0')));
+    m_actlTable->item(0, 3)->setText(hex32(n.status.stat));
+    m_actlTable->item(0, 4)->setText(hex32(n.status.bootsts));
+    m_actlTable->item(0, 5)->setText(hex32(n.status.wbstar));
+    m_actlTable->item(0, 6)->setText(proto::fpgaota::versionText(n.status.version));
+}
+
+void FirmwarePage::actlSetBusy(bool busy)
+{
+    for (QPushButton *b : m_actlActions) b->setEnabled(!busy);
+    m_actlSkip->setEnabled(busy);
+    m_actlCancel->setEnabled(busy);
 }
 
 // ============================ STM32 ============================

@@ -52,7 +52,7 @@ QByteArray strip(const QByteArray &frame)
     }
     if (frame.size() < kOffDevice + kExtra) return {};
     const quint8 dev = quint8(frame.at(kOffDevice));
-    if (dev < Trb || dev > Trsu) return {};
+    if (dev < Trb || dev > Trsu) return {};   // Actl (06) không nhận: trùng TYPE 06 của bản tin mode (cũng 13 byte nếu LEN = 13)
     if ((quint8(frame.at(kOffDevice + 1)) << 8 | quint8(frame.at(kOffDevice + 2))) != frame.size()) return {};
     QByteArray f = frame;
     f.remove(kOffDevice, kExtra);
