@@ -1,11 +1,27 @@
 #include "../model/device_store.h"
 #include "../proto/trb_monitor_proto.h"
 #include "../ui/heatmap.h"
+#include "../ui/plot_widget.h"
 #include <QtTest>
 
 class HeatmapTest : public QObject {
     Q_OBJECT
 private slots:
+    // Nút ✕ ở góc phải trên đồ thị (tab Xem log): chỉ có khi bật setClosable.
+    void plotCloseButton()
+    {
+        ui::PlotWidget plot;
+        plot.resize(600, 200);
+        QSignalSpy spy(&plot, &ui::PlotWidget::closeRequested);
+        QTest::mouseClick(&plot, Qt::LeftButton, {}, QPoint(plot.width() - 14, 12));
+        QCOMPARE(spy.count(), 0);                    // chưa bật: không có nút
+        plot.setClosable(true);
+        QTest::mouseClick(&plot, Qt::LeftButton, {}, QPoint(plot.width() - 14, 12));
+        QCOMPARE(spy.count(), 1);
+        QTest::mouseClick(&plot, Qt::LeftButton, {}, QPoint(100, 100));   // bấm chỗ khác không đóng
+        QCOMPARE(spy.count(), 1);
+    }
+
     void heatmapSourceAndHottestPoint()
     {
         model::DeviceStore store(20, 8);

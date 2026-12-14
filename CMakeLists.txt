@@ -174,7 +174,7 @@ if(Qt${QT_VERSION_MAJOR}Test_FOUND)
         ui/log_filter.cpp
     )
     find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS Widgets)
-    add_executable(heatmap_test tests/heatmap_test.cpp ui/heatmap.cpp ui/theme.cpp core/frame.cpp model/device_store.cpp proto/field_table.cpp proto/trb_monitor_proto.cpp)
+    add_executable(heatmap_test tests/heatmap_test.cpp ui/heatmap.cpp ui/plot_widget.cpp ui/theme.cpp core/frame.cpp model/device_store.cpp proto/field_table.cpp proto/trb_monitor_proto.cpp)
     target_link_libraries(heatmap_test PRIVATE Qt${QT_VERSION_MAJOR}::Test Qt${QT_VERSION_MAJOR}::Widgets)
     add_test(NAME heatmap_test COMMAND heatmap_test)
     foreach(name psu_test trb_test sim_test)

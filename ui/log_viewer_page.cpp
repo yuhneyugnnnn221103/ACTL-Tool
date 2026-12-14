@@ -15,6 +15,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QScrollArea>
 #include <QSplitter>
 #include <QTableWidget>
@@ -76,7 +77,22 @@ LogViewerPage::LogViewerPage(const AppContext &ctx, QWidget *parent) : QWidget(p
     ll->addWidget(m_devices, 3);
     ll->addWidget(new QLabel(QStringLiteral("Trường")));
     ll->addWidget(m_fieldFilter);
+    auto *fieldTools = new QHBoxLayout;
+    m_fieldsChecked = new QCheckBox(QStringLiteral("Chỉ hiện trường đã tích"));
+    auto *uncheckAll = new QPushButton(QStringLiteral("Bỏ tích hết"));
+    theme::setRole(uncheckAll, "secondary");
+    uncheckAll->setToolTip(QStringLiteral("Tắt toàn bộ đồ thị đang vẽ (bỏ tích mọi trường)"));
+    fieldTools->addWidget(m_fieldsChecked, 1);
+    fieldTools->addWidget(uncheckAll);
+    ll->addLayout(fieldTools);
     ll->addWidget(m_fields, 4);
+    connect(uncheckAll, &QPushButton::clicked, this, [this] {
+        QSignalBlocker block(m_fields);
+        for (int i = 0; i < m_fields->count(); ++i) m_fields->item(i)->setCheckState(Qt::Unchecked);
+        applyFieldFilter();
+        schedulePlots();
+    });
+    connect(m_fieldsChecked, &QCheckBox::toggled, this, [this] { applyFieldFilter(); });
     left->setMinimumWidth(260);
 
     // --- Cột phải: đồ thị (cuộn) + bảng sự kiện.
@@ -141,10 +157,8 @@ LogViewerPage::LogViewerPage(const AppContext &ctx, QWidget *parent) : QWidget(p
     connect(remove, &QPushButton::clicked, this, &LogViewerPage::removeSelectedFiles);
     connect(clear, &QPushButton::clicked, this, [this] { m_files.clear(); rebuildData(); });
     connect(m_devices, &QTreeWidget::itemChanged, this, [this] { schedulePlots(); rebuildEvents(); });
-    connect(m_fields, &QListWidget::itemChanged, this, [this] { schedulePlots(); });
-    connect(m_fieldFilter, &QLineEdit::textChanged, this, [this](const QString &f) {
-        for (int i = 0; i < m_fields->count(); ++i) m_fields->item(i)->setHidden(!f.isEmpty() && !m_fields->item(i)->text().contains(f, Qt::CaseInsensitive));
-    });
+    connect(m_fields, &QListWidget::itemChanged, this, [this] { schedulePlots(); });   // trường vừa bỏ tích vẫn hiện tới khi lọc lại, tránh danh sách nhảy
+    connect(m_fieldFilter, &QLineEdit::textChanged, this, [this] { applyFieldFilter(); });
     connect(m_onlySelected, &QCheckBox::toggled, this, [this] { rebuildEvents(); });
     connect(m_events, &QTableWidget::cellClicked, this, [this](int row, int) {
         const QTableWidgetItem *it = m_events->item(row, 0);
@@ -341,6 +355,17 @@ void LogViewerPage::centerOn(qint64 t)
 }
 
 // Mỗi trường được tích là một đồ thị; mỗi thiết bị đã tích của cùng loại là một đường trong đó.
+// Ẩn trường không khớp ô lọc, và (nếu tích "Chỉ hiện trường đã tích") các trường chưa tích.
+void LogViewerPage::applyFieldFilter()
+{
+    const QString f = m_fieldFilter->text();
+    const bool onlyChecked = m_fieldsChecked->isChecked();
+    for (int i = 0; i < m_fields->count(); ++i) {
+        QListWidgetItem *it = m_fields->item(i);
+        it->setHidden((!f.isEmpty() && !it->text().contains(f, Qt::CaseInsensitive)) || (onlyChecked && it->checkState() != Qt::Checked));
+    }
+}
+
 void LogViewerPage::rebuildPlots()
 {
     for (PlotWidget *p : m_panels) { m_plotLayout->removeWidget(p); p->deleteLater(); }
@@ -379,6 +404,8 @@ void LogViewerPage::rebuildPlots()
         auto *plot = new PlotWidget;
         const proto::Field &f = table.fields().at(index);
         plot->setTitle(QStringLiteral("%1 · %2%3").arg(kind == logfile::KindTrb ? QStringLiteral("TRB") : QStringLiteral("PSU"), name, f.unit.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(f.unit)));
+        plot->setClosable(true);
+        connect(plot, &PlotWidget::closeRequested, this, [this, kind, name] { selectField(kind, name, false); applyFieldFilter(); });
         plot->setLines(lines);
         plot->setMarkers(markers);
         plot->setRange(m_t0, m_t1);

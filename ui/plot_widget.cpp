@@ -118,6 +118,14 @@ void PlotWidget::paintEvent(QPaintEvent *)
     p.setFont(bold);
     p.setPen(text);
     p.drawText(QRectF(kLeft, 2, r.width(), kTop - 4), Qt::AlignLeft | Qt::AlignVCenter, m_title);
+    if (m_closable) {   // nút ✕ tắt nhanh đồ thị
+        const QRectF c = closeRect();
+        p.save();
+        p.setPen(QPen(palette().color(QPalette::Disabled, QPalette::WindowText), 1.6));
+        p.drawLine(QPointF(c.center().x() - 4, c.center().y() - 4), QPointF(c.center().x() + 4, c.center().y() + 4));
+        p.drawLine(QPointF(c.center().x() - 4, c.center().y() + 4), QPointF(c.center().x() + 4, c.center().y() - 4));
+        p.restore();
+    }
     p.setFont(font());
     qreal lx = kLeft + QFontMetricsF(bold).horizontalAdvance(m_title) + 20;
     for (const PlotLine &l : m_lines) {
@@ -257,9 +265,12 @@ void PlotWidget::wheelEvent(QWheelEvent *e)
     e->accept();
 }
 
+QRectF PlotWidget::closeRect() const { return QRectF(width() - 24, 3, 20, 18); }
+
 void PlotWidget::mousePressEvent(QMouseEvent *e)
 {
     if (e->button() != Qt::LeftButton) return;
+    if (m_closable && closeRect().contains(e->position())) { emit closeRequested(); return; }
     m_dragging = true;
     m_dragX = e->position().x();
     m_dragT0 = m_t0;

@@ -38,6 +38,7 @@ private:
     void rebuildData();
     void rebuildDeviceTree();
     void rebuildPlots();
+    void applyFieldFilter();
     void rebuildEvents();
     void schedulePlots();
     void fitAll();
@@ -58,7 +59,7 @@ private:
     QTreeWidget *m_devices;
     QListWidget *m_fields;
     QLineEdit *m_fieldFilter;
-    QCheckBox *m_onlySelected;
+    QCheckBox *m_onlySelected, *m_fieldsChecked;
     QTableWidget *m_events;
     QVBoxLayout *m_plotLayout;
     QWidget *m_plotHolder;

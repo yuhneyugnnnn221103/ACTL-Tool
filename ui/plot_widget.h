@@ -33,6 +33,7 @@ public:
     qint64 rangeStart() const { return m_t0; }
     qint64 rangeEnd() const { return m_t1; }
     void setCursorTime(qint64 t) { m_cursor = t; update(); }
+    void setClosable(bool on) { m_closable = on; update(); }   // vẽ nút ✕ ở góc phải trên, bấm thì phát closeRequested
 
     // Chọn bước chia nhãn thời gian đẹp (ms) cho khoảng nhìn span và định dạng nhãn; dùng chung và để test.
     static qint64 niceTimeStep(qint64 spanMs, int maxTicks);
@@ -42,6 +43,7 @@ signals:
     void rangeChanged(qint64 t0, qint64 t1);     // người dùng phóng to / dịch
     void cursorChanged(qint64 t);                // -1 khi chuột rời đồ thị
     void resetRequested();                       // nhấp đúp
+    void closeRequested();                       // bấm nút ✕
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -59,6 +61,9 @@ private:
     qreal xOf(qint64 t) const;
     bool yRange(double &lo, double &hi) const;
 
+    QRectF closeRect() const;
+
+    bool m_closable = false;
     QString m_title;
     QVector<PlotLine> m_lines;
     QVector<PlotMarker> m_markers;
