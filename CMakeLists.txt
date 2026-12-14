@@ -37,6 +37,7 @@ set(PROJECT_SOURCES
         ui/bit_cells.h ui/bit_cells.cpp
         resources.qrc
         ui/psu_grid.h ui/psu_grid.cpp
+        ui/trsu_box.h ui/trsu_box.cpp
         ui/sim_page.h ui/sim_page.cpp
         ${SIM_SOURCES}
         ui/psu_config_page.h ui/psu_config_page.cpp

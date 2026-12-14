@@ -2,6 +2,7 @@
 #include "../proto/psu_address.h"
 #include "overview_grid.h"
 #include "heatmap.h"
+#include "trsu_box.h"
 #include "reply_error_map.h"
 #include "auth.h"
 #include "beam_eth_page.h"
@@ -480,8 +481,19 @@ QWidget *MainWindow::buildOverviewPage()
     connect(m_psuGrid, &PsuGrid::psuClicked, this, &MainWindow::showPsu);
     auto *grids = new QVBoxLayout;
     grids->addWidget(m_grid, 1);
-    grids->addWidget(new QLabel(QStringLiteral("PSU · 4 cụm DCM")));
-    grids->addWidget(m_psuGrid);
+    auto *psuRow = new QHBoxLayout;   // PSU co lại, nhường chỗ cho ô TRSU (tạm thời chỉ giữ chỗ)
+    auto *psuCol = new QVBoxLayout;
+    psuCol->addWidget(new QLabel(QStringLiteral("PSU · 4 cụm DCM")));
+    psuCol->addWidget(m_psuGrid);
+    m_psuGrid->setMaximumWidth(620);
+    auto *trsuCol = new QVBoxLayout;
+    trsuCol->addWidget(new QLabel(QStringLiteral("TRSU")));
+    trsuCol->addWidget(new TrsuBox);
+    psuRow->addLayout(psuCol, 4);
+    psuRow->addSpacing(12);
+    psuRow->addLayout(trsuCol, 1);
+    psuRow->addStretch(2);
+    grids->addLayout(psuRow);
 
     auto *status = new QWidget;
     auto *l = new QHBoxLayout(status);
