@@ -26,6 +26,40 @@ QString validate(const Params &p)
     return {};
 }
 
+core::FrameSpec forwardSpec()
+{
+    return {QByteArray(1, char(kForwardType)), kForwardLength, 3, false, QStringLiteral("Beam từ ACTL"), 0, false};
+}
+
+QList<Sample> parseForward(const QByteArray &frame, int *bad)
+{
+    QList<Sample> out;
+    int rejected = 0;
+    if (frame.size() == kForwardLength && quint8(frame[2]) == kForwardType) {
+        const auto *d = reinterpret_cast<const quint8 *>(frame.constData()) + kForwardHeader;
+        for (int k = 0; k < kFrameCount; ++k) {
+            const quint8 *f = d + k * kFrameLength;
+            auto le16 = [&](int o) { return quint16(f[o] | f[o + 1] << 8); };
+            int idx = -1;
+            for (int i = 0; i < kFrameCount; ++i) if (f[9] == modeByte(i)) idx = i;
+            if (f[0] != core::kHeader1 || f[1] != core::kHeader2 || f[12] != 0xEF || f[13] != 0xFF || idx < 0 ||
+                le16(10) != core::crc16(f, 10)) { ++rejected; continue; }
+            Sample s;
+            s.index = idx;
+            s.mode = f[9];
+            s.esp = qint16(le16(2)) / 10.0;
+            s.beta = qint16(le16(4)) / 10.0;
+            s.freqMhz = le16(6);
+            s.modeValue = f[8];
+            out << s;
+        }
+    } else {
+        rejected = kFrameCount;
+    }
+    if (bad) *bad = rejected;
+    return out;
+}
+
 QByteArray buildFrame(const Params &p)
 {
     if (!validate(p).isEmpty()) return {};

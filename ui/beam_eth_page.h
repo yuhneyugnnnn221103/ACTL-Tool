@@ -4,6 +4,7 @@
 #include <QWidget>
 
 class QCheckBox;
+class QComboBox;
 class QDoubleSpinBox;
 class QTimer;
 class QLabel;
@@ -12,6 +13,8 @@ class QPushButton;
 class QSpinBox;
 
 namespace ui {
+
+class PlotWidget;
 
 // Giả lập beam RDPU (điều khiển beam), gửi qua đường Ethernet giám sát/điều khiển chung với TRB và PSU: nhập Esp, Beta, Freq, Mode riêng cho từng mode 01, 10, 11 (3 cột) rồi gửi một bản tin 42 byte (3 khung 14 byte) (xem proto/beam_eth_proto.h).
 class BeamEthPage : public QWidget {
@@ -31,6 +34,8 @@ private:
     void applyPending();
     void updatePending();   // so giá trị đang nhập với giá trị đang gửi: bật nút Áp dụng khi khác nhau
     void stopPeriodic(const QString &why);
+    QWidget *buildReceivePanel();
+    void refreshReceive();
 
     AppContext m_ctx;
     core::Transport::State m_state = core::Transport::State::Closed;
@@ -44,6 +49,13 @@ private:
     QTimer *m_timer = nullptr;
     quint64 m_sentCount = 0;
     QLabel *m_preview, *m_result, *m_hint;
+
+    // Beam nhận từ ACTL (forward qua Ethernet): đồ thị Esp, Beta, Freq theo thời gian
+    PlotWidget *m_plotEsp, *m_plotBeta, *m_plotFreq;
+    QLabel *m_rxStatus, *m_rxLatest;
+    QCheckBox *m_follow, *m_modeShow[proto::beameth::kFrameCount];
+    QComboBox *m_window;
+    QTimer *m_rxTimer = nullptr;
 };
 
 } // namespace ui

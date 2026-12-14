@@ -30,6 +30,7 @@ int main(int argc, char *argv[])
     services::PsuConfig::registerFrames(registry, cfg.psuCheckCrc);
     services::FpgaOta::registerFrames(registry);
     services::StmOta::registerFrames(registry);
+    services::BeamMonitor::registerFrames(registry);
 
     // Một đường truyền duy nhất (Ethernet tới Gateway) chạy trên thread I/O riêng: giám sát, điều khiển, cấu hình, nạp code, Calib đều đi đường này.
     core::Transport *monitorTransport;
@@ -86,6 +87,8 @@ int main(int argc, char *argv[])
     services::FpgaOta fpgaOta(ctx.monitorLink);
     services::FpgaOta actlOta(ctx.monitorLink, proto::gwhdr::Actl);
     services::StmOta stmOta(ctx.monitorLink);
+    services::BeamMonitor beamMonitor(ctx.monitorLink);
+    ctx.beamMonitor = &beamMonitor;
     ctx.fpgaOta = &fpgaOta;
     ctx.actlOta = &actlOta;
     ctx.stmOta = &stmOta;

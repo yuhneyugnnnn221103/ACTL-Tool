@@ -418,6 +418,29 @@ def burst_frames(frames, mb_count, trb_count):
     return out + rest
 
 
+def crc16(data, crc=0xFFFF):
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def beam_forward(t):
+    """Bản tin beam do ACTL forward lên PC (chế độ Normal): AB CD 05 LEN(47) + 3 khung 14 byte (mode 01, 10, 11), little endian, CRC từ AB, đuôi EF FF."""
+    import math
+    out = bytearray(b"\xAB\xCD\x05\x00\x2F")
+    for k, mode in enumerate((0x01, 0x10, 0x11)):
+        esp = round(30 * math.sin(t / 5 + k) * 10)
+        beta = round((20 * math.cos(t / 7 + k) + 5 * k) * 10)
+        freq = 2000 + 50 * k + int(t // 4) % 5 * 10
+        f = bytearray(b"\xAB\xCD") + (esp & 0xFFFF).to_bytes(2, "little") + (beta & 0xFFFF).to_bytes(2, "little") \
+            + freq.to_bytes(2, "little") + bytes([k + 1, mode])
+        f += crc16(f).to_bytes(2, "little") + b"\xEF\xFF"
+        out += f
+    return bytes(out)
+
+
 def tcp_session(args, ctx, sock):
     sock.settimeout(0.01)
     print(f"kịch bản '{args.scenario}', {args.rate} lượt/giây, mỗi lần gửi dồn 8 bản tin TRB của một MB (TRB không phản hồi thay bằng khung rỗng chỉ có địa chỉ).")
@@ -460,6 +483,10 @@ def tcp_session(args, ctx, sock):
                     sock.settimeout(0.01)
                 if pause:
                     time.sleep(pause)
+            with send_lock:                                     # beam RDPU do ACTL forward
+                sock.settimeout(5)
+                sock.sendall(beam_forward(ctx.t))
+                sock.settimeout(0.01)
             time.sleep(max(0.0, 1.0 / args.rate))
     except KeyboardInterrupt:
         return False

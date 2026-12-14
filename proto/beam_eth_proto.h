@@ -8,7 +8,12 @@
 //   MODE: byte 9 = số nguyên 0..255 (người dùng nhập riêng cho từng khung); byte 10 = 0x01 / 0x10 / 0x11 theo thứ tự khung
 //   CRC16-CCITT-FALSE tính từ HEADER (AB CD) tới hết MODE (byte 1..10), ghi byte thấp trước; riêng khung beam tính như vậy. Đuôi khung là EF FF (khác E1 E2 của các khung khác).
 // 42 byte này là một bản tin độc lập: khi gửi qua Gateway có thêm DEV + LEN sau AB CD đầu tiên (gateway_header_proto.h), LEN = 45.
+//
+// Chiều ngược lại (chế độ Normal): RDPU gửi bản tin beam tới ACTL qua RS422, ACTL forward thêm cho PC (đường Debug) qua Ethernet. Giả định khung forward
+// giống chiều PC -> Gateway: [AB CD][05][LEN 2B big-endian = 47][42 byte beam nguyên vẹn] (3 khung 14 byte như trên). parseForward bóc và kiểm CRC / đuôi từng khung.
+#include "../core/frame.h"
 #include <QByteArray>
+#include <QList>
 #include <QString>
 
 namespace proto::beameth {
@@ -31,6 +36,21 @@ struct Params {
 
 quint8 modeByte(int index);            // byte 10 của khung thứ index (0..2): 0x01, 0x10, 0x11
 qint16 toTenths(double v);             // làm tròn v x 10 tới số nguyên gần nhất
+
+// ---- Bản tin beam do ACTL forward lên PC ----
+constexpr quint8 kForwardType = 0x05;
+constexpr int kForwardHeader = 5, kForwardLength = kForwardHeader + kLength;   // 47
+core::FrameSpec forwardSpec();                                                 // đăng ký vào FrameRegistry (không kiểm CRC/đuôi ở tầng tách khung)
+
+struct Sample {
+    int index = 0;                     // 0..2 theo thứ tự khung (mode 01, 10, 11)
+    quint8 mode = 0;                   // byte 10 của MODE
+    double esp = 0, beta = 0;          // độ (đã chia 10)
+    int freqMhz = 0;
+    int modeValue = 0;                 // byte 9 của MODE
+};
+// Bóc khung forward 47 byte thành các mẫu của những khung con hợp lệ (đúng đầu, đuôi, CRC và byte mode). bad = số khung con bị loại.
+QList<Sample> parseForward(const QByteArray &frame, int *bad = nullptr);
 
 // Rỗng nếu hợp lệ, ngược lại là câu báo lỗi.
 QString validate(const Params &p);

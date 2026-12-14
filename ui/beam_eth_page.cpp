@@ -1,8 +1,12 @@
 #include "beam_eth_page.h"
 #include "log_filter.h"
+#include "plot_widget.h"
 #include "theme.h"
 #include "../proto/gateway_header_proto.h"
 #include <QCheckBox>
+#include <QSignalBlocker>
+#include <QComboBox>
+#include <QDateTime>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -113,11 +117,125 @@ BeamEthPage::BeamEthPage(const AppContext &ctx, QWidget *parent) : QWidget(paren
     l->addWidget(new QLabel(QStringLiteral("Bản tin sẽ gửi (hex):")));
     l->addWidget(m_preview);
     l->addLayout(sendRow);
+    l->addWidget(buildReceivePanel());
     l->addStretch(1);
 
     connect(ctx.monitorLink, &core::Link::stateChanged, this, &BeamEthPage::showState);   // beam đi chung đường giám sát (Ethernet tới Gateway)
     showState(State::Closed);
     updatePreview();
+}
+
+namespace {
+const QColor kModeColor[kFrameCount] = {QColor(0x378ADD), QColor(0xEF9F27), QColor(0x639922)};
+}
+
+// Chế độ Normal: RDPU gửi beam qua RS422 cho ACTL, ACTL forward lên PC qua Ethernet. Phần này bóc tách và vẽ lại theo thời gian.
+QWidget *BeamEthPage::buildReceivePanel()
+{
+    auto *box = new QGroupBox(QStringLiteral("Beam nhận từ ACTL (RDPU → RS422 → ACTL → Ethernet)"));
+    m_rxStatus = new QLabel;
+    theme::setRole(m_rxStatus, "muted");
+    m_rxLatest = new QLabel;
+    m_rxLatest->setFont(QFont(QStringLiteral("monospace")));
+
+    m_window = new QComboBox;
+    m_window->addItem(QStringLiteral("30 giây"), 30'000);
+    m_window->addItem(QStringLiteral("2 phút"), 120'000);
+    m_window->addItem(QStringLiteral("10 phút"), 600'000);
+    m_window->addItem(QStringLiteral("Toàn bộ"), 0);
+    m_follow = new QCheckBox(QStringLiteral("Theo thời gian thực"));
+    m_follow->setChecked(true);
+    m_follow->setToolTip(QStringLiteral("Bỏ tích (hoặc kéo / lăn chuột trên đồ thị) để xem lại đoạn cũ; nhấp đúp vào đồ thị để quay lại theo thời gian thực."));
+    auto *clear = new QPushButton(QStringLiteral("Xóa"));
+    theme::setRole(clear, "secondary");
+
+    auto *bar = new QHBoxLayout;
+    bar->addWidget(new QLabel(QStringLiteral("Cửa sổ:")));
+    bar->addWidget(m_window);
+    bar->addWidget(m_follow);
+    bar->addSpacing(12);
+    for (int k = 0; k < kFrameCount; ++k) {
+        m_modeShow[k] = new QCheckBox(QStringLiteral("Mode %1").arg(modeByte(k), 2, 16, QLatin1Char('0')).toUpper());
+        m_modeShow[k]->setChecked(true);
+        m_modeShow[k]->setStyleSheet(QStringLiteral("QCheckBox { color: %1; font-weight: bold; }").arg(kModeColor[k].name()));
+        bar->addWidget(m_modeShow[k]);
+        connect(m_modeShow[k], &QCheckBox::toggled, this, [this] { refreshReceive(); });
+    }
+    bar->addStretch(1);
+    bar->addWidget(clear);
+
+    m_plotEsp = new PlotWidget;
+    m_plotBeta = new PlotWidget;
+    m_plotFreq = new PlotWidget;
+    m_plotEsp->setTitle(QStringLiteral("Esp (°)"));
+    m_plotBeta->setTitle(QStringLiteral("Beta (°)"));
+    m_plotFreq->setTitle(QStringLiteral("Freq (MHz)"));
+    const QList<PlotWidget *> plots{m_plotEsp, m_plotBeta, m_plotFreq};
+    for (PlotWidget *p : plots) {
+        p->setMinimumHeight(170);
+        // Kéo / lăn chuột ở một đồ thị: ngừng theo thời gian thực và đồng bộ khoảng nhìn cho cả ba.
+        connect(p, &PlotWidget::rangeChanged, this, [this, plots, p](qint64 t0, qint64 t1) {
+            if (m_follow->isChecked()) { QSignalBlocker b(m_follow); m_follow->setChecked(false); }
+            for (PlotWidget *q : plots) if (q != p) q->setRange(t0, t1);
+        });
+        connect(p, &PlotWidget::resetRequested, this, [this] { m_follow->setChecked(true); refreshReceive(); });
+        connect(p, &PlotWidget::cursorChanged, this, [plots, p](qint64 t) { for (PlotWidget *q : plots) if (q != p) q->setCursorTime(t); });
+    }
+    connect(m_follow, &QCheckBox::toggled, this, [this] { refreshReceive(); });
+    connect(m_window, &QComboBox::currentIndexChanged, this, [this] { m_follow->setChecked(true); refreshReceive(); });
+    connect(clear, &QPushButton::clicked, this, [this] { m_ctx.beamMonitor->clear(); });
+
+    auto *l = new QVBoxLayout(box);
+    l->addWidget(m_rxStatus);
+    l->addLayout(bar);
+    l->addWidget(m_rxLatest);
+    for (PlotWidget *p : plots) l->addWidget(p);
+
+    m_rxTimer = new QTimer(this);
+    connect(m_rxTimer, &QTimer::timeout, this, [this] { if (isVisible()) refreshReceive(); });
+    m_rxTimer->start(300);
+    connect(m_ctx.beamMonitor, &services::BeamMonitor::cleared, this, [this] { refreshReceive(); });
+    refreshReceive();
+    return box;
+}
+
+void BeamEthPage::refreshReceive()
+{
+    const services::BeamMonitor *bm = m_ctx.beamMonitor;
+    QVector<PlotLine> esp, beta, freq;
+    qint64 first = 0, last = 0;
+    QStringList latest;
+    for (int k = 0; k < kFrameCount; ++k) {
+        const auto &s = bm->series(k);
+        const QString name = QStringLiteral("Mode %1").arg(modeByte(k), 2, 16, QLatin1Char('0')).toUpper();
+        if (!s.t.isEmpty()) {
+            first = first ? qMin(first, s.t.first()) : s.t.first();
+            last = qMax(last, s.t.last());
+            latest << QStringLiteral("[%1] Esp %2  Beta %3  Freq %4 MHz  Mode %5").arg(name.right(2))
+                          .arg(s.esp.last(), 7, 'f', 1).arg(s.beta.last(), 7, 'f', 1).arg(int(s.freq.last()), 5).arg(s.modeValue);
+        }
+        if (!m_modeShow[k]->isChecked()) continue;
+        auto line = [&](const QVector<double> &v) { return PlotLine{name, kModeColor[k], s.t, v, 10'000}; };
+        esp << line(s.esp);
+        beta << line(s.beta);
+        freq << line(s.freq);
+    }
+    m_plotEsp->setLines(esp);
+    m_plotBeta->setLines(beta);
+    m_plotFreq->setLines(freq);
+    if (m_follow->isChecked() && last) {
+        const int win = m_window->currentData().toInt();
+        const qint64 t0 = win ? qMax(first, last - win) : first, t1 = qMax(last, t0 + 1000);   // mép phải bám bản tin mới nhất
+        for (PlotWidget *p : {m_plotEsp, m_plotBeta, m_plotFreq}) p->setRange(t0, t1);
+    }
+    m_rxLatest->setText(latest.isEmpty() ? QString() : latest.join(QLatin1Char('\n')));
+    if (!bm->frames()) {
+        m_rxStatus->setText(QStringLiteral("Chưa nhận bản tin beam nào từ ACTL. Chế độ Normal: RDPU gửi qua RS422, ACTL forward lên đường Ethernet này (AB CD 05 LEN + 42 byte)."));
+    } else {
+        const qint64 ago = QDateTime::currentMSecsSinceEpoch() - bm->lastMs();
+        m_rxStatus->setText(QStringLiteral("Đã nhận %1 bản tin, %2 khung con lỗi (CRC / đuôi / mode). Bản tin gần nhất cách đây %3 s.")
+                                .arg(bm->frames()).arg(bm->badSubFrames()).arg(ago / 1000.0, 0, 'f', 1));
+    }
 }
 
 Params BeamEthPage::params() const

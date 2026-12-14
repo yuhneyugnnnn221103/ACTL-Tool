@@ -12,6 +12,7 @@
 #include "../services/alarm_engine.h"
 #include "../sim/sim_world.h"
 #include "../services/log_recorder.h"
+#include "../services/beam_monitor.h"
 #include "../services/direct_poller.h"
 #include "../proto/direct_query_proto.h"
 #include "../services/trb_calib.h"
@@ -97,6 +98,52 @@ struct Rig {
 class TrbTest : public QObject {
     Q_OBJECT
 private slots:
+    // Beam do ACTL forward: AB CD 05 LEN(47) + 42 byte; bóc ra 3 mẫu (mode 01, 10, 11), loại khung con sai CRC.
+    void beamForwardParsedAndPlotted()
+    {
+        namespace be = proto::beameth;
+        be::Params p;
+        p.frame[0] = {-12.3, 4.5, 2100, 7};
+        p.frame[1] = {0.0, -3276.8, 65535, 255};
+        p.frame[2] = {3276.7, 1.0, 0, 0};
+        const QByteArray wrapped = proto::gwhdr::addBeam(be::buildFrame(p));      // cùng khung với chiều PC -> Gateway
+        QCOMPARE(wrapped.size(), be::kForwardLength);
+
+        int bad = -1;
+        const auto s = be::parseForward(wrapped, &bad);
+        QCOMPARE(bad, 0);
+        QCOMPARE(s.size(), 3);
+        QCOMPARE(s[0].esp, -12.3); QCOMPARE(s[0].beta, 4.5); QCOMPARE(s[0].freqMhz, 2100); QCOMPARE(s[0].modeValue, 7); QCOMPARE(s[0].mode, quint8(0x01));
+        QCOMPARE(s[1].beta, -3276.8); QCOMPARE(s[1].freqMhz, 65535); QCOMPARE(s[1].mode, quint8(0x10));
+        QCOMPARE(s[2].esp, 3276.7); QCOMPARE(s[2].index, 2);
+
+        QByteArray broken = wrapped;
+        broken[be::kForwardHeader + 14 + 3] ^= 0x40;                               // hỏng khung con thứ hai
+        const auto s2 = be::parseForward(broken, &bad);
+        QCOMPARE(s2.size(), 2);
+        QCOMPARE(bad, 1);
+
+        core::FrameRegistry registry;
+        QVERIFY(services::BeamMonitor::registerFrames(registry));
+        QVERIFY(services::TrbMonitor::registerFrames(registry, true));            // không xung đột CMD
+        auto *tp = new FakeTransport;
+        core::Link link("monitor", tp, &registry);
+        link.start();
+        services::BeamMonitor mon(&link);
+        tp->inject(wrapped.left(20));                                              // nhận làm hai nửa
+        tp->inject(wrapped.mid(20));
+        tp->inject(broken);
+        QCOMPARE(mon.frames(), quint64(2));
+        QCOMPARE(mon.badSubFrames(), quint64(1));
+        QCOMPARE(mon.series(0).t.size(), 2);
+        QCOMPARE(mon.series(1).t.size(), 1);
+        QCOMPARE(mon.series(2).freq.last(), 0.0);
+        QCOMPARE(mon.series(0).esp.first(), -12.3);
+        mon.clear();
+        QCOMPARE(mon.frames(), quint64(0));
+        QVERIFY(mon.series(0).t.isEmpty());
+    }
+
     // ---------- Bố cục bản tin ----------
     void monitorTableLayout()
     {
