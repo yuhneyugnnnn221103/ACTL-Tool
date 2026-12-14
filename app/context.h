@@ -2,6 +2,7 @@
 // Mọi thứ giao diện cần, gom lại để thêm service mới không phải sửa chữ ký hàm ở nhiều nơi.
 #include "../app/settings.h"
 #include "../core/switch_transport.h"
+#include "../services/beam_logger.h"
 #include "../services/beam_monitor.h"
 #include "../services/direct_poller.h"
 #include "../services/log_recorder.h"
@@ -37,6 +38,7 @@ struct AppContext {
     services::FpgaOta *fpgaOta = nullptr;
     services::FpgaOta *actlOta = nullptr;   // nạp code cho ACTL (DEV 0x06, địa chỉ 00)
     services::StmOta *stmOta = nullptr;
+    services::BeamLogger *beamLogger = nullptr;     // log CSV của beam nhận từ ACTL (null nếu tắt log)
     services::BeamMonitor *beamMonitor = nullptr;   // beam do ACTL forward lên (chế độ Normal)
     services::LogRecorder *logger = nullptr;   // nullptr khi tắt log
     ui::Auth *auth = nullptr;

@@ -71,7 +71,7 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         ui/plot_widget.h ui/plot_widget.cpp
         ui/log_viewer_page.h ui/log_viewer_page.cpp
         services/fpga_ota.h services/fpga_ota.cpp
-        services/beam_monitor.h services/beam_monitor.cpp
+        services/beam_monitor.h services/beam_monitor.cpp services/beam_logger.h services/beam_logger.cpp
         proto/stm_ota_proto.h proto/stm_ota_proto.cpp
         services/stm_ota.h services/stm_ota.cpp
         model/thresholds.h model/thresholds.cpp
@@ -167,7 +167,7 @@ if(Qt${QT_VERSION_MAJOR}Test_FOUND)
         model/device_store.cpp model/psu_store.cpp model/thresholds.cpp
         services/alarm_engine.cpp services/log_file.cpp services/log_recorder.cpp
         services/trb_monitor.cpp services/trb_control.cpp services/trb_config.cpp services/trb_calib.cpp
-        services/fpga_ota.cpp services/stm_ota.cpp services/beam_monitor.cpp
+        services/fpga_ota.cpp services/stm_ota.cpp services/beam_monitor.cpp services/beam_logger.cpp
         services/psu_monitor.cpp services/psu_control.cpp services/psu_config.cpp
         proto/mode_proto.cpp services/mode_control.cpp
         proto/direct_query_proto.cpp services/direct_poller.cpp

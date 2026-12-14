@@ -36,6 +36,7 @@ void BeamMonitor::onFrame(const core::Frame &frame)
         x.beta << s.beta;
         x.freq << s.freqMhz;
         x.modeValue = s.modeValue;
+        emit sampleReceived(frame.timestampMs, s, frame.raw.mid(proto::beameth::kForwardHeader + s.index * proto::beameth::kFrameLength, proto::beameth::kFrameLength));
     }
     emit received(frame.timestampMs);
 }

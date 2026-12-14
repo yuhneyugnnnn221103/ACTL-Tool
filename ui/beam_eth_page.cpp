@@ -4,6 +4,9 @@
 #include "theme.h"
 #include "../proto/gateway_header_proto.h"
 #include <QCheckBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QUrl>
 #include <QSignalBlocker>
 #include <QComboBox>
 #include <QDateTime>
@@ -146,8 +149,19 @@ QWidget *BeamEthPage::buildReceivePanel()
     m_follow = new QCheckBox(QStringLiteral("Theo thời gian thực"));
     m_follow->setChecked(true);
     m_follow->setToolTip(QStringLiteral("Bỏ tích (hoặc kéo / lăn chuột trên đồ thị) để xem lại đoạn cũ; nhấp đúp vào đồ thị để quay lại theo thời gian thực."));
-    auto *clear = new QPushButton(QStringLiteral("Xóa"));
+    auto *clear = new QPushButton(QStringLiteral("Xóa đồ thị"));
     theme::setRole(clear, "secondary");
+    clear->setToolTip(QStringLiteral("Chỉ xóa dữ liệu đang vẽ; file log CSV không bị ảnh hưởng."));
+    m_rxLog = new QLabel;
+    theme::setRole(m_rxLog, "muted");
+    auto *openLog = new QPushButton(QStringLiteral("Mở thư mục log beam"));
+    theme::setRole(openLog, "secondary");
+    connect(openLog, &QPushButton::clicked, this, [this] {
+        if (!m_ctx.beamLogger) return;
+        QDir().mkpath(m_ctx.beamLogger->dir());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(m_ctx.beamLogger->dir()));
+    });
+    openLog->setEnabled(m_ctx.beamLogger != nullptr);
 
     auto *bar = new QHBoxLayout;
     bar->addWidget(new QLabel(QStringLiteral("Cửa sổ:")));
@@ -162,6 +176,7 @@ QWidget *BeamEthPage::buildReceivePanel()
         connect(m_modeShow[k], &QCheckBox::toggled, this, [this] { refreshReceive(); });
     }
     bar->addStretch(1);
+    bar->addWidget(openLog);
     bar->addWidget(clear);
 
     m_plotEsp = new PlotWidget;
@@ -187,6 +202,7 @@ QWidget *BeamEthPage::buildReceivePanel()
 
     auto *l = new QVBoxLayout(box);
     l->addWidget(m_rxStatus);
+    l->addWidget(m_rxLog);
     l->addLayout(bar);
     l->addWidget(m_rxLatest);
     for (PlotWidget *p : plots) l->addWidget(p);
@@ -228,6 +244,11 @@ void BeamEthPage::refreshReceive()
         const qint64 t0 = win ? qMax(first, last - win) : first, t1 = qMax(last, t0 + 1000);   // mép phải bám bản tin mới nhất
         for (PlotWidget *p : {m_plotEsp, m_plotBeta, m_plotFreq}) p->setRange(t0, t1);
     }
+    if (!m_ctx.beamLogger) m_rxLog->setText(QStringLiteral("Log beam: tắt (log/enabled = false)."));
+    else if (!m_ctx.beamLogger->recording()) m_rxLog->setText(QStringLiteral("Log beam: đang dừng (theo nút \"Ghi log\" ở thanh trên), không ghi bản tin nhận được."));
+    else m_rxLog->setText(m_ctx.beamLogger->currentFile().isEmpty()
+                              ? QStringLiteral("Log beam: sẵn sàng, file CSV tạo khi có bản tin đầu tiên (%1).").arg(m_ctx.beamLogger->dir())
+                              : QStringLiteral("Log beam: đang ghi %1 (%2 dòng từ lúc mở app).").arg(m_ctx.beamLogger->currentFile()).arg(m_ctx.beamLogger->rows()));
     m_rxLatest->setText(latest.isEmpty() ? QString() : latest.join(QLatin1Char('\n')));
     if (!bm->frames()) {
         m_rxStatus->setText(QStringLiteral("Chưa nhận bản tin beam nào từ ACTL. Chế độ Normal: RDPU gửi qua RS422, ACTL forward lên đường Ethernet này (AB CD 05 LEN + 42 byte)."));

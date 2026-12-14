@@ -1,4 +1,5 @@
 #include "app/context.h"
+#include <memory>
 #include "proto/psu_address.h"
 #include "core/replay_transport.h"
 #include "proto/psu_monitor_proto.h"
@@ -100,6 +101,12 @@ int main(int argc, char *argv[])
     ctx.trbConfig = &trbConfig;
     logger.setRecording(cfg.logAutoStart);
     ctx.logger = cfg.logEnabled ? &logger : nullptr;
+    std::unique_ptr<services::BeamLogger> beamLogger;   // log CSV beam: theo bật/tắt và hẹn giờ của log giám sát
+    if (cfg.logEnabled) {
+        beamLogger = std::make_unique<services::BeamLogger>(cfg.logDir, &beamMonitor, &logger);
+        beamLogger->setMaxFileBytes(qint64(cfg.logMaxFileMb) * 1024 * 1024);
+        ctx.beamLogger = beamLogger.get();
+    }
     ctx.auth = &auth;
 
     if (cfg.logEnabled)
@@ -140,6 +147,7 @@ int main(int argc, char *argv[])
                         ui::LogPsuMonitor);
     });
     QObject::connect(&logger, &services::LogRecorder::errorOccurred, &window, [&](const QString &m) { window.logEvent(ui::tagged(ui::EventKind::Err, m)); });
+    if (beamLogger) QObject::connect(beamLogger.get(), &services::BeamLogger::errorOccurred, &window, [&](const QString &m) { window.logEvent(ui::tagged(ui::EventKind::Err, m)); });
     if (!thresholdError.isEmpty()) window.logEvent(ui::tagged(ui::EventKind::Err, thresholdError));
     if (!psuThresholdError.isEmpty()) window.logEvent(ui::tagged(ui::EventKind::Err, psuThresholdError));
     window.showMaximized();

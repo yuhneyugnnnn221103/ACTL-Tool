@@ -12,6 +12,7 @@
 #include "../services/alarm_engine.h"
 #include "../sim/sim_world.h"
 #include "../services/log_recorder.h"
+#include "../services/beam_logger.h"
 #include "../services/beam_monitor.h"
 #include "../services/direct_poller.h"
 #include "../proto/direct_query_proto.h"
@@ -142,6 +143,30 @@ private slots:
         mon.clear();
         QCOMPARE(mon.frames(), quint64(0));
         QVERIFY(mon.series(0).t.isEmpty());
+
+        // Log CSV: mỗi khung con hợp lệ một dòng; dừng ghi (LogRecorder tắt) thì không ghi; đóng file thì đổi tên.
+        QTemporaryDir dir;
+        services::LogRecorder rec(dir.path(), 0);
+        rec.setRecording(true);
+        services::BeamLogger logger(dir.path(), &mon, &rec);
+        tp->inject(wrapped);
+        QCOMPARE(logger.rows(), quint64(3));
+        const QString open = logger.currentFile();
+        QVERIFY(open.contains(QStringLiteral("dang-ghi")) && open.endsWith(QStringLiteral(".csv")));
+        rec.setRecording(false);                                  // đóng và đổi tên
+        QVERIFY(logger.currentFile().isEmpty());
+        tp->inject(wrapped);
+        QCOMPARE(logger.rows(), quint64(3));
+        const QStringList files = QDir(dir.path() + "/beam").entryList({"BEAM_*.csv"});
+        QCOMPARE(files.size(), 1);
+        QVERIFY(!files.first().contains(QStringLiteral("dang-ghi")));
+        QFile f(dir.path() + "/beam/" + files.first());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = f.readAll().split('\n');
+        QCOMPARE(lines.size(), 5);                                // tiêu đề + 3 dòng + phần rỗng cuối
+        QVERIFY(lines[0].startsWith("time,epoch_ms,mode,esp_deg"));
+        QVERIFY(lines[1].contains(",01,-12.3,4.5,2100,7,ABCD"));
+        QVERIFY(lines[2].contains(",10,0.0,-3276.8,65535,255,"));
     }
 
     // ---------- Bố cục bản tin ----------

@@ -52,7 +52,7 @@ private:
 
     // Beam nhận từ ACTL (forward qua Ethernet): đồ thị Esp, Beta, Freq theo thời gian
     PlotWidget *m_plotEsp, *m_plotBeta, *m_plotFreq;
-    QLabel *m_rxStatus, *m_rxLatest;
+    QLabel *m_rxStatus, *m_rxLatest, *m_rxLog;
     QCheckBox *m_follow, *m_modeShow[proto::beameth::kFrameCount];
     QComboBox *m_window;
     QTimer *m_rxTimer = nullptr;

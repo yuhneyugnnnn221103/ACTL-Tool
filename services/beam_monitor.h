@@ -33,6 +33,7 @@ public slots:
 
 signals:
     void received(qint64 timestampMs);
+    void sampleReceived(qint64 timestampMs, const proto::beameth::Sample &sample, const QByteArray &rawFrame14);   // từng khung con hợp lệ (cho ghi log)
     void cleared();
 
 private:
