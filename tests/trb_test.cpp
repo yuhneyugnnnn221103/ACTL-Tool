@@ -303,6 +303,11 @@ private slots:
         p.frame[2] = {3276.7, -3276.8, 65535, 255};
         const QByteArray all = be::buildFrame(p);
         QCOMPARE(all.size(), 42);                                        // 3 khung x 14 byte
+        const QByteArray packet = be::buildPacket(p);                    // gửi xuống RS422: AB CD 05 LEN(47) + 42 byte
+        QCOMPARE(packet.size(), 47);
+        QCOMPARE(packet.left(5).toHex(), QByteArray("abcd05002f"));
+        QCOMPARE(packet.mid(5), all);
+        QVERIFY(be::buildPacket(be::Params{{{3300, 0, 0, 0}}}).isEmpty());   // tham số sai thì không dựng
         const quint8 modes[3] = {0x01, 0x10, 0x11};
         const QByteArray heads[3] = {QByteArray::fromHex("abcd7b00d3ff600905"), QByteArray::fromHex("abcdf6ff0000640006"),
                                      QByteArray::fromHex("abcdff7f0080ffffff")};

@@ -133,7 +133,7 @@ Params BeamPage::params() const
 
 void BeamPage::updatePreview()
 {
-    const QByteArray frame = buildFrame(params());
+    const QByteArray frame = buildPacket(params());   // 47 byte: AB CD 05 LEN + 42 byte
     m_preview->setText(frame.isEmpty() ? validate(params()) : QString::fromLatin1(frame.toHex(' ').toUpper()));
     updatePending();
 }
@@ -156,7 +156,7 @@ void BeamPage::applyPending()
     m_apply->setEnabled(false);
     m_result->setText(QStringLiteral("Đã áp dụng giá trị mới, đã gửi %1 bản tin").arg(m_sentCount));
     emit logEvent(tagged(EventKind::Ctrl, QStringLiteral("Beam RDPU: áp dụng giá trị mới cho gửi liên tục [%1]")
-                                              .arg(QString::fromLatin1(buildFrame(m_active).toHex(' ').toUpper()))));
+                                              .arg(QString::fromLatin1(buildPacket(m_active).toHex(' ').toUpper()))));
 }
 
 void BeamPage::showState(State s)
@@ -197,7 +197,7 @@ bool BeamPage::send(bool quiet)
         return false;
     }
     core::Request r;
-    r.data = buildFrame(p);                                             // 42 byte nguyên vẹn, không có trả lời: gửi xong là xong
+    r.data = buildPacket(p);                                            // 47 byte (AB CD 05 LEN + 42 byte), không có trả lời: gửi xong là xong
     m_ctx.beamLink->send(r);
     ++m_sentCount;
     if (quiet) {   // theo chu kỳ: chỉ cập nhật bộ đếm, nhật ký đã ghi lúc bắt đầu và dừng

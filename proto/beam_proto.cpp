@@ -50,4 +50,19 @@ QByteArray buildFrame(const Params &p)
     return all;
 }
 
+QByteArray wrapPacket(const QByteArray &block)
+{
+    if (block.isEmpty()) return {};
+    const int len = kHeaderLength + block.size();
+    QByteArray h(kHeaderLength, 0);
+    h[0] = char(core::kHeader1);
+    h[1] = char(core::kHeader2);
+    h[2] = char(kType);
+    h[3] = char(len >> 8);                       // big-endian
+    h[4] = char(len & 0xFF);
+    return h + block;
+}
+
+QByteArray buildPacket(const Params &p) { return wrapPacket(buildFrame(p)); }
+
 } // namespace proto::beam

@@ -6,7 +6,7 @@ Phần mềm PC (Qt 6, C++17, QWidget) **giả lập khối điều khiển trun
 |---|---|
 | Giám sát TRB và PSU (tổng quan, chi tiết TRB, PSU, tỉ lệ lỗi bản tin) | Ethernet, nối tới ACTL (Gateway) |
 | Điều khiển TRB (`A2 A2`, beam TRB `14 14`) và PSU (`01 01`) | Ethernet, nối tới ACTL |
-| Gửi bản tin **beam RDPU 42 byte** | **RS422 COM** (không qua Ethernet) |
+| Gửi bản tin **beam RDPU 47 byte** (`AB CD 05 LEN` + 42 byte) | **RS422 COM** (không qua Ethernet) |
 | Ghi log giám sát (`.alog`) và tab Xem log | |
 
 Không còn: cấu hình TRB/PSU, nạp code FPGA/STM32, Calib, Debug COM, giả lập TRB phía thiết bị (đều nằm ở ACTL Tool).
@@ -19,7 +19,7 @@ Code đã biên dịch và chạy test trên Linux với Qt 6.4. Chưa thử tr�
 
 ACTL kết nối với hai thành phần qua **hai đường Ethernet và một đường RS422**:
 
-- **RDPU (phần mềm này)**: **luồng chính**, đại diện mode **Normal**. Một đường Ethernet (giám sát, điều khiển) và đường RS422 (beam 42 byte).
+- **RDPU (phần mềm này)**: **luồng chính**, đại diện mode **Normal**. Một đường Ethernet (giám sát, điều khiển) và đường RS422 (beam 47 byte).
 - **PC (ACTL Tool, nhánh `claude/ecstatic-mayer-ds8syt`)**: **luồng debug**, đại diện mode **Debug**, một đường Ethernet.
 
 PC debug gửi **bản tin mode** cho ACTL (`AB CD 06 00 0D 01 01 Mode 00 CRC E1 E2`, Mode 0 = Normal, 1 = Debug); ACTL dựa vào đó quyết định nhận lệnh điều khiển từ RDPU (Normal) hay từ PC (Debug). Bản tin mode do PC gửi, **RDPU Sim không gửi**; khi ACTL đang ở mode Debug thì lệnh điều khiển từ RDPU Sim có thể bị ACTL bỏ qua.
@@ -29,7 +29,7 @@ PC debug gửi **bản tin mode** cho ACTL (`AB CD 06 00 0D 01 01 Mode 00 CRC E1
 ```
 RDPU Sim ── TCP/Ethernet (ACTL là server) ─────────── ACTL ── MB 1..20 ── TRB 1..8
         │                                                └──── PSU
-        └─ RS422 COM (chỉ gửi beam 42 byte) ───────────── RDPU/TRB nhận beam
+        └─ RS422 COM (chỉ gửi beam 47 byte) ───────────── RDPU/TRB nhận beam
 ```
 
 Bấm thẻ kết nối ở góc trên bên trái để mở cửa sổ có hai dòng:
@@ -49,14 +49,14 @@ cmake --build build
 ctest --test-dir build
 ```
 
-File chạy là `build/RDPU_Sim`. Test: `trb_test` (bản tin, tách khung, giám sát, cảnh báo, điều khiển, ngưỡng, log nén), `psu_test` (phần PSU) và `beam_serial_test` (chỉ Unix: gửi 42 byte beam qua cổng COM giả bằng cặp pty, kiểm tra không thêm byte nào).
+File chạy là `build/RDPU_Sim`. Test: `trb_test` (bản tin, tách khung, giám sát, cảnh báo, điều khiển, ngưỡng, log nén), `psu_test` (phần PSU) và `beam_serial_test` (chỉ Unix: gửi 47 byte beam (`AB CD 05 LEN` + 42 byte) qua cổng COM giả bằng cặp pty, kiểm tra không thêm byte nào).
 
 ## Sử dụng
 
 - **Tổng quan**: tab Trạng thái (mỗi ô là một TRB, bên dưới là lưới PSU 5 × 4 cụm DCM + Supply; bấm vào ô để mở trang chi tiết) và tab Tỉ lệ lỗi bản tin (khung trả lời rỗng toàn 00 trên tổng số trả lời, cửa sổ trượt 100 lần).
 - **Chi tiết TRB**: toàn bộ số liệu giám sát, trip code, INIT DATA, bộ đếm bản tin lỗi; giá trị quá ngưỡng tô màu, rê chuột để xem min/max. Bên phải là lệnh điều khiển (PA, Start, chế độ, Clear trip, Beamsync) và beam TRB (`14 14`). Mỗi lệnh ghi đè cả PA, Start/Stop và chế độ; chỉ một TRB được ở chế độ Debug.
 - **PSU**: số liệu thô của 4 cụm DCM, nguồn phụ, RTC và **trip code theo nhóm** (Cụm 1..4, INA1..4, Hệ thống; chỉ thị "Khác" chỉ hiện khi có bit set chưa gán ý nghĩa): mỗi nhóm một chỉ thị kèm số bit trip đang set, bấm để xem bảng chi tiết có tên từng bit (chỉ bit có ý nghĩa). Bản tin giám sát theo **PROTO_REV 2** (31 trip byte, PWR_EN/FT ở byte 259, từng cụm có safe_state + trip_count u16 + mã nguyên nhân, uptime...; app từ chối giải mã nếu byte 289 khác 2). Cột phải: lệnh điều khiển (bật cụm, Clear trip; mỗi lệnh ghi đè bật/tắt cả 4 cụm nên luôn có hộp xác nhận), trạng thái từng cụm, trip gần nhất (nguyên nhân giữ lại sau Clear trip), xác nhận trip mới, lệnh cuối và bộ đếm liên lạc (chỉ xem theo độ tăng). Trip mới được phát hiện bằng trip_count (kể cả trip lỡ, reset PSU) và ghi sự kiện kèm cả 31 trip byte vào log. Chi tiết: `docs/psu_messages.md`.
-- **Giả lập beam RDPU**: nhập Esp, Beta, Freq, Mode riêng cho ba mode `01`, `10`, `11`, gửi một lần hoặc theo chu kỳ (mặc định 10 ms, `beam/periodMs`); nút **Áp dụng** để sửa nhiều ô rồi gửi giá trị mới một lần. Gửi qua RS422 COM, ô hex cho xem trước đúng 42 byte sẽ gửi (định dạng ở `docs/control_frame.md`).
+- **Giả lập beam RDPU**: nhập Esp, Beta, Freq, Mode riêng cho ba mode `01`, `10`, `11`, gửi một lần hoặc theo chu kỳ (mặc định 10 ms, `beam/periodMs`); nút **Áp dụng** để sửa nhiều ô rồi gửi giá trị mới một lần. Gửi qua RS422 COM, ô hex cho xem trước đúng 47 byte sẽ gửi (phần đầu `AB CD 05 00 2F` rồi 3 khung 14 byte) (định dạng ở `docs/control_frame.md`).
 - **Xem log**: đọc file `.alog` (nhiều file cùng lúc trên một trục thời gian), mỗi trường tích là một đồ thị (tối đa 12 đồ thị, 16 đường), lăn chuột phóng to, kéo để dịch, nhấp đúp xem toàn bộ; vạch đỏ đánh dấu mỗi lần trip; bảng sự kiện bên dưới.
 - **Khung log**: tab Sự kiện và Hex thô (bật bằng "Hiện bản tin hex"; nhãn `[monitor]` là Ethernet, `[beam]` là RS422); mỗi trang chỉ hiện log của mình. Nút Ghi log, Hẹn giờ, Mở thư mục log ở góc khung.
 
@@ -106,7 +106,7 @@ python3 tools/mock_gateway.py hex replay.hex --scenario trip   # file hex cho mo
 python3 tools/mock_gateway.py selftest
 ```
 
-Đường beam thử bằng cặp cổng COM ảo (ví dụ `socat -d -d pty,raw,echo=0 pty,raw,echo=0`), đọc đầu kia để xem 42 byte.
+Đường beam thử bằng cặp cổng COM ảo (ví dụ `socat -d -d pty,raw,echo=0 pty,raw,echo=0`), đọc đầu kia để xem 47 byte.
 
 ## Kiến trúc
 

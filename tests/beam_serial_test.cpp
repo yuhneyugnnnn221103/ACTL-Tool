@@ -1,4 +1,4 @@
-// Đường beam: Link + SerialTransport gửi đúng 42 byte nguyên vẹn (không DEV + LEN, không header khác) xuống cổng COM.
+// Đường beam: Link + SerialTransport gửi đúng 47 byte (AB CD 05 LEN + 42 byte beam nguyên vẹn, không DEV) xuống cổng COM.
 // Dùng cặp pty của Linux làm cổng COM giả, nên chỉ build trên Unix.
 #include "../core/frame.h"
 #include "../core/link.h"
@@ -30,8 +30,10 @@ private slots:
         proto::beam::Params p;
         p.frame[0] = {12.3, -4.5, 2400, 5};
         p.frame[2] = {3276.7, -3276.8, 65535, 255};
-        const QByteArray block = proto::beam::buildFrame(p);
-        QCOMPARE(block.size(), 42);
+        const QByteArray block = proto::beam::buildPacket(p);
+        QCOMPARE(block.size(), 47);
+        QCOMPARE(block.left(5), QByteArray::fromHex("ABCD05002F"));
+        QCOMPARE(block.mid(5), proto::beam::buildFrame(p));
         core::Request r;
         r.data = block;
         link.send(r);
@@ -39,7 +41,7 @@ private slots:
         QByteArray got;
         QElapsedTimer clock;
         clock.start();
-        while (got.size() < 42 && clock.elapsed() < 2000) {
+        while (got.size() < 47 && clock.elapsed() < 2000) {
             QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
             pollfd pfd{master, POLLIN, 0};
             if (poll(&pfd, 1, 20) > 0) {
@@ -48,7 +50,7 @@ private slots:
                 if (n > 0) got.append(buf, int(n));
             }
         }
-        QCOMPARE(got, block);                                // đúng 42 byte, không thêm byte nào
+        QCOMPARE(got, block);                                // đúng 47 byte, không thêm byte nào
         link.stop();
         close(master);
     }

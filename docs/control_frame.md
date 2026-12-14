@@ -9,11 +9,11 @@ Không còn khung điều khiển tổng 107 byte có mask: mỗi lệnh điều
 | Điều khiển PSU | `01 01` | 13 byte | `02` | 16 |
 
 - Mọi khung TRB và PSU tính CRC từ byte địa chỉ (ngay sau CMD); khung beam tính CRC từ header (mục dưới).
-- Bản tin beam (RDPU) **không đi qua Ethernet**: gửi nguyên khối 42 byte xuống cổng RS422 COM, không thêm DEV, LEN hay byte nào khác.
+- Bản tin beam (RDPU) **không đi qua Ethernet**: gửi xuống cổng RS422 COM bản tin 47 byte = `AB CD 05 LEN(2B big-endian = 00 2F)` + khối 42 byte (LEN = tổng độ dài cả bản tin). Không có DEV.
 
 ## Phần điều khiển beam (42 byte)
 
-Ba khung 14 byte nối nhau, ứng với ba mode (byte 10 của MODE lần lượt `01`, `10`, `11`); mỗi khung có ESP, BETA, FREQ và MODE (byte 9) **riêng**, nhập ở ba cột trên trang Giả lập beam RDPU, gửi qua RS422 COM:
+Ba khung 14 byte nối nhau, ứng với ba mode (byte 10 của MODE lần lượt `01`, `10`, `11`); mỗi khung có ESP, BETA, FREQ và MODE (byte 9) **riêng**, nhập ở ba cột trên trang Giả lập beam RDPU, gửi qua RS422 COM sau phần đầu `AB CD 05 00 2F` (5 byte):
 
 `AB CD | ESP(2) | BETA(2) | FREQ(2) | MODE(2) | CRC(2) | EF FF`, mọi trường 2 byte **little endian**.
 
