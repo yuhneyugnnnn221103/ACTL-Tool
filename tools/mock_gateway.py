@@ -110,7 +110,7 @@ def trb_frame(mb, trb, rng, *, isen=None, v=70, i=20, power_temp=sht_temp(40), m
     put(f, TRB_TEMP, power_temp, 2)
     for k, t in enumerate(trips or []):
         f[TRB_TRIP0 + k] = t & 0xFF
-    for k, s in enumerate(state or []):
+    for k, s in enumerate(state or [4, 10, 10, 11]):   # FSM TRM: 4 idle, 10 process, 11 trip độ rộng TR
         f[TRB_STATE0 + k] = s & 0xFF
     f[TRB_ADAR], f[TRB_PA], f[TRB_PG] = adar, pa, pg
     put(f, TRB_MCU, mcu, 2)

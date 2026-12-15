@@ -99,6 +99,19 @@ struct Rig {
 class TrbTest : public QObject {
     Q_OBJECT
 private slots:
+    void trmStateNames()
+    {
+        namespace tm = proto::trbmon;
+        QCOMPARE(tm::stateName(1), QStringLiteral("power_up"));
+        QCOMPARE(tm::stateName(4), QStringLiteral("idle (chờ allow PA)"));
+        QCOMPARE(tm::stateName(10), QStringLiteral("process (đang chạy TR)"));
+        QCOMPARE(tm::stateName(12), QStringLiteral("tắt VD tạm (allow PA = 0)"));
+        QCOMPARE(tm::stateName(0), QStringLiteral("không rõ"));
+        QCOMPARE(tm::stateName(13), QStringLiteral("không rõ"));
+        for (int c = 1; c <= tm::kNumStates; ++c) QVERIFY(tm::stateKnown(c) && tm::stateName(c) != QStringLiteral("không rõ"));
+        QVERIFY(tm::stateIsTrip(11) && !tm::stateIsTrip(10));
+    }
+
     // Beam do ACTL forward: AB CD 05 LEN(47) + 42 byte; bóc ra 3 mẫu (mode 01, 10, 11), loại khung con sai CRC.
     void beamForwardParsedAndPlotted()
     {
