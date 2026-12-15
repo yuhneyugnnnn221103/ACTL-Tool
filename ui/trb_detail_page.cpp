@@ -223,13 +223,18 @@ QWidget *TrbDetailPage::buildMonitor()
     leds2->addWidget(ledGroup(QStringLiteral("INIT DATA"), initNames, m_ledInit), 3);
     leds2->addLayout(pulses, 2);
 
-    // Hàng "Trạng thái": một thẻ thấp, các nhãn TRM xếp sát nhau từ trái (hiện là mã thô State, sau này parse thành chữ).
+    // Hàng "Trạng thái": một thẻ thấp, các nhãn TRM xếp sát nhau từ trái (trạng thái FSM của TRM: tên đọc từ mã State, mã thô ở tooltip).
     auto *state = new QFrame;
     state->setProperty("card", true);
     state->setFixedHeight(kCardHeight);
+    {   // tooltip: bảng mã FSM
+        QStringList t;
+        for (int c = 1; c <= trbmon::kNumStates; ++c) t << QStringLiteral("%1 = %2").arg(c).arg(trbmon::stateName(c));
+        state->setToolTip(t.join(QLatin1Char('\n')));
+    }
     auto *stateLayout = new QHBoxLayout(state);
     stateLayout->setContentsMargins(12, 2, 12, 2);
-    stateLayout->setSpacing(24);
+    stateLayout->setSpacing(16);
     auto *stateTitle = new QLabel(QStringLiteral("Trạng thái"));
     theme::setRole(stateTitle, "title");
     stateLayout->addWidget(stateTitle);
@@ -434,8 +439,13 @@ void TrbDetailPage::refresh()
     const int rawIdx[] = {trbmon::kIdxPeriodTxen, trbmon::kIdxPulseTxen, trbmon::kIdxPeriodBeamsync, trbmon::kIdxPulseBeamsync};
     for (int i = 0; i < m_rawMetrics.size(); ++i) m_rawMetrics[i]->setText(val(rawIdx[i]));
     refreshErrors();
-    for (int i = 0; i < m_stateLabels.size(); ++i)
-        m_stateLabels[i]->setText(QStringLiteral("TRM%1: %2").arg(i + 1).arg(val(trbmon::kIdxState0 + i)));
+    for (int i = 0; i < m_stateLabels.size(); ++i) {   // mã FSM -> chữ, kèm mã thô trong ngoặc
+        if (!has) { m_stateLabels[i]->setText(QStringLiteral("TRM%1: %2").arg(i + 1).arg(kDash)); continue; }
+        const int code = int(bits(trbmon::kIdxState0 + i));
+        m_stateLabels[i]->setText(QStringLiteral("TRM%1: %2").arg(i + 1).arg(trbmon::stateName(code)));
+        m_stateLabels[i]->setToolTip(QStringLiteral("State TRM%1 = %2").arg(i + 1).arg(code));   // mã thô nằm ở tooltip cho gọn hàng
+        m_stateLabels[i]->setStyleSheet(trbmon::stateIsTrip(code) ? QStringLiteral("color: #C0392B; font-weight: bold;") : QString());
+    }
     for (int i = 0; i < m_trip.size(); ++i) m_trip[i]->setValue(bits(trbmon::kIdxTrip0 + i), has);
 }
 

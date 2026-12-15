@@ -158,4 +158,12 @@ QByteArray buildFrame(int mb, int trb, const QList<double> &values)
     return f;
 }
 
+static const char *const kStateNames[kNumStates] = {
+    "power_up", "bật DC-DC", "bật TX gate", "idle (chờ allow PA)", "chờ tắt TR", "tắt TX gate", "bật PROTECT_PA",
+    "tắt DC-DC", "tắt PROTECT_PA", "process (đang chạy TR)", "trip độ rộng TR (nghỉ 2 s)", "tắt VD tạm (allow PA = 0)"};
+
+bool stateKnown(int code) { return code >= 1 && code <= kNumStates; }
+bool stateIsTrip(int code) { return code == 11; }
+QString stateName(int code) { return stateKnown(code) ? QString::fromUtf8(kStateNames[code - 1]) : QStringLiteral("không rõ"); }
+
 } // namespace proto::trbmon

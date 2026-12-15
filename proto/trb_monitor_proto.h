@@ -33,6 +33,12 @@ constexpr InitBit kInitBits[] = {{0, "eMMC Init"}, {1, "DDR3 Calib"}, {2, "eMMC 
 constexpr int kNumInitBits = 7;
 QString errName(int i);                  // tên loại bản tin lỗi i (0..11): Beam, Calib PG, Config ADAR, ghi LUT, Control, tra LUT, dịch pha/biên, ghi/kiểm tra calib toàn mảng, ghi config, hỏi cấu hình, hỏi giám sát
 
+// Trạng thái FSM của TRM (byte STATE TRM1..4): 1..12. Mã khác trả "không rõ".
+constexpr int kNumStates = 12;
+QString stateName(int code);             // tên trạng thái, ví dụ 4 -> "idle (chờ allow PA)"; mã lạ -> "không rõ"
+bool stateKnown(int code);
+bool stateIsTrip(int code);              // 11: trip độ rộng TR
+
 // PG (Power Good): bit i = TRM(i+1), 1 = nguồn tốt. Bit 0 trong 4 bit thấp là lỗi và được coi như một trip.
 constexpr int kPgMask = 0x0F;
 inline int pgFaultBits(double pgByte) { return ~int(pgByte) & kPgMask; }
