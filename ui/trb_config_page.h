@@ -26,6 +26,7 @@ private:
     void showDeviceColumn();
     void setNewValues(const QList<double> &values);
     QList<double> newValues() const;
+    double parseCell(int row) const;
     QList<Device> checkedDevices() const;
     QHash<int, double> editedFields() const;
     void refreshDiff();

@@ -61,7 +61,15 @@ static FieldTable build()
     add("GENERAL", "PULSE_TR_MIN", 2);
     add("GENERAL", "PERIOD_TR_MIN", 4);
     add("GENERAL", "PERIOD_TR_MAX", 4);
-    Q_ASSERT(off == kLength - 4 - 27);
+    add("GENERAL", "DUTY_MAX", 2);              // byte 490-491 (tính từ 1)
+    add("GENERAL", "DELAY_TRIGGER_ADC_TR", 2);  // byte 492-493 (giả định 2 byte)
+
+    // Các byte dự phòng còn lại (494..516, tính từ 1): mỗi byte một ô nhập hex để thử nhanh trường mới.
+    for (int b = 494; b <= 516; ++b) {
+        add("RESERVED", QStringLiteral("BYTE_%1").arg(b), 1);
+        t.setHex(t.fields().size() - 1);
+    }
+    Q_ASSERT(off == kLength - 4);
     return t;
 }
 

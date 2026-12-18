@@ -9,6 +9,8 @@ Không còn khung điều khiển tổng 107 byte có mask: mỗi lệnh điều
 | Điều khiển beam (RDPU, 3 khung x 14 byte, mục dưới) | không có CMD chung | 42 byte | TYPE `05` (đặt 5 byte `AB CD 05 LEN` trước khối) | 47 (5 + 42) |
 | Điều khiển PSU | `01 01` | 13 byte | `02` | 16 |
 
+- Byte CTRL của `A2 A2` (byte thứ 8, bit đánh số từ 0): bit0 clear trip, bit1 start, bit2 beamsync, bit3 dự phòng, **bit4-5 mode** (`00` Normal, `01` Debug, `10` Calib), **bit6-7 mode ADC** (`00` lấy mẫu liên tục có lọc, `01` lấy mẫu trigger theo TR có lọc). Chỉ một TRB được ở Debug; Calib không bị giới hạn này.
+- Cấu hình TRB (520 byte): sau `PERIOD_TR_MAX` là `DUTY_MAX` (2 byte, byte 490-491 tính từ 1) và `DELAY_TRIGGER_ADC_TR` (2 byte, 492-493, kích thước là giả định); 23 byte còn lại (494..516) hiện thành nhóm `RESERVED` với từng ô `BYTE_n`, nhập thập phân hoặc `0x..`, để thử nhanh trường mới mà không cần sửa phần mềm.
 - Mọi khung TRB và PSU tính CRC từ byte địa chỉ (ngay sau CMD); khung beam tính CRC từ header (mục dưới).
 - Bản tin beam (RDPU) không chèn vào giữa: phần mềm đặt `AB CD 05 LEN(2, big-endian)` (5 byte) trước nguyên khối 42 byte, LEN = 47; Gateway bỏ 5 byte đầu. Debug COM gửi khối 42 byte trần.
 

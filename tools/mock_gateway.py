@@ -348,7 +348,7 @@ def decode_section(bit, f):
     if bit == 0:
         ctl = f[7]
         return (f"điều khiển TRB MB{f[4] + 1}/TRB{f[5] + 1}: PA={f[6]:04b} start={ctl >> 1 & 1} clear={ctl & 1} "
-                f"beamsync={ctl >> 2 & 1} debug={ctl >> 4 & 1}" + (" (broadcast)" if f[4] == 0xFF else ""))
+                f"beamsync={ctl >> 2 & 1} mode={["normal","debug","calib","?"][ctl >> 4 & 3]} adc={ctl >> 6 & 3}" + (" (broadcast)" if f[4] == 0xFF else ""))
     if bit == 1:
         return f"beam TRB MB{f[4] + 1}/TRB{f[5] + 1}: phaseTX={f[6]} phaseRX={f[7]} ampTX={f[8]} ampRX={f[9]} CH={f[10]:04b} ADAR={f[11]:08b}"
     if bit == 2:

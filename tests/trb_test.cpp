@@ -248,7 +248,7 @@ private slots:
         const FieldTable &t = trbcfg::table();
         int end = 6;
         for (const Field &f : t.fields()) { QCOMPARE(f.offset, end); end += f.size; }
-        QCOMPARE(end, trbcfg::kLength - 4 - 27);
+        QCOMPARE(end, trbcfg::kLength - 4);   // bảng phủ kín vùng dữ liệu (byte dự phòng đã thành 23 ô nhập)
         QCOMPARE(t.fields().at(t.indexOf("CAL", "dy")).offset, 6);
         QCOMPARE(t.fields().at(t.indexOf("ADAR 1", "CONFIG_RESET")).offset, 6 + 9);
         QCOMPARE(t.fields().at(t.indexOf("ADAR 2", "CONFIG_RESET")).offset, 6 + 9 + 25);
@@ -267,7 +267,18 @@ private slots:
         QCOMPARE(t.fields().at(dbg + 2).size, 4);
         QCOMPARE(t.indexOf("GENERAL", "PERIOD_TR_MAX"), dbg + 3);
         QCOMPARE(t.fields().at(dbg + 3).size, 4);
-        QCOMPARE(t.fields().at(dbg + 3).offset + 4, trbcfg::kLength - 4 - 27);   // GENERAL kết thúc, còn 27 byte dự phòng
+        // DUTY_MAX byte 490-491, DELAY_TRIGGER_ADC_TR 492-493 (tính từ 1), rồi 23 byte dự phòng 494..516
+        QCOMPARE(t.fields().at(dbg + 3).offset + 4, 489);
+        QCOMPARE(t.indexOf("GENERAL", "DUTY_MAX"), dbg + 4);
+        QCOMPARE(t.fields().at(dbg + 4).offset, 489);
+        QCOMPARE(t.fields().at(dbg + 4).size, 2);
+        QCOMPARE(t.indexOf("GENERAL", "DELAY_TRIGGER_ADC_TR"), dbg + 5);
+        QCOMPARE(t.fields().at(dbg + 5).offset, 491);
+        const int r0 = t.indexOf("RESERVED", "BYTE_494");
+        QCOMPARE(r0, dbg + 6);
+        QCOMPARE(t.fields().at(r0).offset, 493);
+        QVERIFY(t.fields().at(r0).hex);
+        QCOMPARE(t.fields().at(r0 + 22).offset + 1, trbcfg::kLength - 4);
         QCOMPARE(trbcfg::kLength, 520);
     }
 
@@ -450,6 +461,17 @@ private slots:
     {
         namespace gh = proto::gwhdr;
         // Không còn khung tổng 107 byte có mask: mỗi lệnh điều khiển là một bản tin độc lập, qua Gateway có thêm DEV + LEN sau AB CD.
+        {   // CTRL: bit4-5 mode (00 Normal, 01 Debug, 10 Calib), bit6-7 ADC (00 liên tục, 01 trigger theo TR)
+            trbctl::ControlCmd m;
+            m.mode = trbctl::Mode::Calib; m.adc = trbctl::AdcMode::TriggerTr; m.start = true;
+            const QByteArray f = trbctl::buildControl(1, 2, m);
+            QCOMPARE(quint8(f.at(7)), quint8(0x02 | 0x20 | 0x40));
+            m.mode = trbctl::Mode::Debug; m.adc = trbctl::AdcMode::Continuous;
+            QCOMPARE(quint8(trbctl::buildControl(1, 2, m).at(7)), quint8(0x02 | 0x10));
+            QVERIFY(m.debug());
+            m.mode = trbctl::Mode::Calib;
+            QVERIFY(!m.debug());
+        }
         const QByteArray a2 = trbctl::buildControl(1, 2, trbctl::ControlCmd{});
         QCOMPARE(a2.size(), 14);
         const QByteArray s = gh::insert(gh::kDevTrbControl, a2);
@@ -652,7 +674,7 @@ private slots:
         c.paMask = 0x15;       // bit cao hơn 4 bị loại
         c.clearTrip = true;
         c.start = true;
-        c.debugMode = true;
+        c.mode = proto::trbctl::Mode::Debug;
         const QByteArray f = trbctl::buildControl(7, 3, c);
         QCOMPARE(f.size(), 14);
         QCOMPARE(f.left(8).toHex(), QByteArray("abcda2a2" "0703" "05" "13"));   // PA=5, clear|start|debug
@@ -716,7 +738,7 @@ private slots:
         auto settle = [&](int n) { while (done.size() < n) QVERIFY(done.wait(1000)); };
 
         trbctl::ControlCmd debug;
-        debug.debugMode = true;
+        debug.mode = proto::trbctl::Mode::Debug;
         debug.paMask = 0x03;
         debug.start = true;
         trbctl::ControlCmd normal;
@@ -746,7 +768,7 @@ private slots:
         QList<QByteArray> w;                                           // bỏ DEV + LEN của khung A2
         for (const QByteArray &f : rig.transport->written) w << proto::gwhdr::strip(f);
         trbctl::ControlCmd released = debug;
-        released.debugMode = false;
+        released.mode = proto::trbctl::Mode::Normal;
         QCOMPARE(w.at(w.size() - 2), trbctl::buildControl(1, 1, released));
         QCOMPARE(w.at(w.size() - 1), trbctl::buildControl(2, 2, debug));
         QCOMPARE(quint8(w.at(w.size() - 2).at(6)), quint8(0x03));       // PA không bị tắt khi thoát Debug
@@ -769,7 +791,7 @@ private slots:
         services::TrbControl control(&rig.link);
         QSignalSpy done(&control, &services::TrbControl::commandFinished);
         trbctl::ControlCmd debug;
-        debug.debugMode = true;
+        debug.mode = proto::trbctl::Mode::Debug;
         control.sendControl(1, 1, debug);
         QVERIFY(done.wait(1000));
         QCOMPARE(done.last().at(1).toBool(), false);

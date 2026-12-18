@@ -25,7 +25,11 @@ namespace {
 enum Column { ColGroup, ColName, ColDevice, ColNew };
 const QColor kDiffColor(0xFAC775);
 
-QString fmt(double v) { return QString::number(qulonglong(v)); }
+QString fmt(const Field &f, double v)
+{
+    if (f.hex) return QStringLiteral("0x%1").arg(qulonglong(v), f.size * 2, 16, QLatin1Char('0')).toUpper().replace('X', 'x');
+    return QString::number(qulonglong(v));
+}
 }
 
 TrbConfigPage::TrbConfigPage(const AppContext &ctx, QWidget *parent) : QWidget(parent), m_ctx(ctx)
@@ -102,9 +106,12 @@ QWidget *TrbConfigPage::buildContent()
         const int size = trbcfg::table().fields().at(it->row()).size;
         const qulonglong max = size >= 4 ? 0xFFFFFFFFull : (1ull << (8 * size)) - 1;
         bool ok = false;
-        const qulonglong v = it->text().trimmed().toULongLong(&ok, 0);
+        double dv = 0;
+        ok = proto::parseFieldInput(trbcfg::table().fields().at(it->row()), it->text().trimmed(), dv);
+        const qulonglong v = ok && dv >= 0 ? qulonglong(dv) : 0;
+        if (ok && dv < 0) ok = false;
         m_updating = true;
-        it->setText(ok && v <= max ? QString::number(v) : QStringLiteral("0"));
+        it->setText(ok && v <= max ? fmt(trbcfg::table().fields().at(it->row()), double(v)) : fmt(trbcfg::table().fields().at(it->row()), 0));
         m_updating = false;
         if (!ok || v > max)
             QMessageBox::warning(this, QStringLiteral("Giá trị không hợp lệ"),
@@ -282,22 +289,29 @@ void TrbConfigPage::showDeviceColumn()
     const QList<double> *dev = m_ctx.trbConfig->cached(m_mb, m_trb);
     m_updating = true;
     for (int r = 0; r < m_table->rowCount(); ++r)
-        m_table->item(r, ColDevice)->setText(dev ? fmt(dev->at(r)) : QStringLiteral("--"));
+        m_table->item(r, ColDevice)->setText(dev ? fmt(trbcfg::table().fields().at(r), dev->at(r)) : QStringLiteral("--"));
     m_updating = false;
 }
 
 void TrbConfigPage::setNewValues(const QList<double> &values)
 {
     m_updating = true;
-    for (int r = 0; r < m_table->rowCount(); ++r) m_table->item(r, ColNew)->setText(fmt(values.at(r)));
+    for (int r = 0; r < m_table->rowCount(); ++r) m_table->item(r, ColNew)->setText(fmt(trbcfg::table().fields().at(r), values.at(r)));
     m_updating = false;
     m_hasNew = true;
+}
+
+double TrbConfigPage::parseCell(int r) const
+{
+    double v = 0;
+    if (!proto::parseFieldInput(trbcfg::table().fields().at(r), m_table->item(r, ColNew)->text().trimmed(), v)) return 0;
+    return v;
 }
 
 QList<double> TrbConfigPage::newValues() const
 {
     QList<double> v;
-    for (int r = 0; r < m_table->rowCount(); ++r) v << m_table->item(r, ColNew)->text().toDouble();
+    for (int r = 0; r < m_table->rowCount(); ++r) v << parseCell(r);
     return v;
 }
 
@@ -318,7 +332,7 @@ QHash<int, double> TrbConfigPage::editedFields() const
     const QList<double> *dev = m_ctx.trbConfig->cached(m_mb, m_trb);
     if (!dev || !m_hasNew) return out;
     for (int r = 0; r < m_table->rowCount(); ++r) {
-        const double v = m_table->item(r, ColNew)->text().toDouble();
+        const double v = parseCell(r);
         if (v != dev->at(r)) out.insert(r, v);
     }
     return out;

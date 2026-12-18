@@ -122,7 +122,7 @@ private slots:
         sim::SimWorld w(1, 2, 1);
         w.trb(0, 0)->setTrip(3, 0xFF);
         trbctl::ControlCmd c;
-        c.debugMode = true;
+        c.mode = proto::trbctl::Mode::Debug;
         c.start = true;
         c.paMask = 5;
         QVERIFY(w.handle(asFrame(trbctl::buildControl(0, 0, c))).isEmpty());   // điều khiển không có ACK
@@ -139,15 +139,15 @@ private slots:
     {
         sim::SimWorld w(1, 3, 1);
         trbctl::ControlCmd c;
-        c.debugMode = true;
+        c.mode = proto::trbctl::Mode::Debug;
         w.handle(asFrame(trbctl::buildControl(0, 0, c)));
         QCOMPARE(w.stats().debugConflicts, quint64(0));
         w.handle(asFrame(trbctl::buildControl(0, 1, c)));
         QCOMPARE(w.stats().debugConflicts, quint64(1));
         QCOMPARE(w.debugCount(), 2);
-        c.debugMode = false;
+        c.mode = proto::trbctl::Mode::Normal;
         w.handle(asFrame(trbctl::buildControl(0, 1, c)));
-        w.handle(asFrame(trbctl::buildControl(0, 1, trbctl::ControlCmd{0, false, false, false, true})));
+        w.handle(asFrame(trbctl::buildControl(0, 1, trbctl::ControlCmd{0, false, false, false, trbctl::Mode::Debug})));
         QCOMPARE(w.stats().debugConflicts, quint64(2));   // lại có hai TRB debug
     }
 
@@ -189,7 +189,7 @@ private slots:
         QTest::qWait(70);
         QCOMPARE(spy.size(), 0);                          // chưa TRB nào debug
         trbctl::ControlCmd c;
-        c.debugMode = true;
+        c.mode = proto::trbctl::Mode::Debug;
         w.handle(asFrame(trbctl::buildControl(0, 1, c)));
         QTRY_VERIFY_WITH_TIMEOUT(spy.size() >= 2, 1000);
         const QByteArray f = spy.last().at(0).toByteArray();
@@ -239,7 +239,7 @@ private slots:
         Wire wire;
         services::TrbControl control(&wire.link);
         trbctl::ControlCmd c;
-        c.debugMode = true;
+        c.mode = proto::trbctl::Mode::Debug;
         QCOMPARE(control.sendControl(0, 1, c), services::TrbControl::Check::Ok);
         QTRY_VERIFY_WITH_TIMEOUT(wire.world.trb(0, 1)->debug(), 1000);
         QCOMPARE(control.sendControl(0, 2, c), services::TrbControl::Check::OtherInDebug);  // app chặn trước khi gửi
@@ -256,7 +256,7 @@ private slots:
         connect(&wire.link, &core::Link::frameReceived, &monitor, &services::TrbMonitor::onFrame);
         services::TrbControl control(&wire.link);
         trbctl::ControlCmd c;
-        c.debugMode = true;
+        c.mode = proto::trbctl::Mode::Debug;
         control.sendControl(1, 2, c);
         wire.world.setDebugPeriodMs(20);
         QSignalSpy updated(&monitor, &services::TrbMonitor::trbUpdated);

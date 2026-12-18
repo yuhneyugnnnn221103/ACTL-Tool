@@ -61,7 +61,7 @@ QByteArray TrbModel::configReply() const
 void TrbModel::applyControl(const trbctl::ControlCmd &c)
 {
     m_control = c;
-    m_debug = c.debugMode;
+    m_debug = c.debug();
     if (c.clearTrip) clearTrip();
 }
 

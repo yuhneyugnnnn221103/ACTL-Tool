@@ -282,14 +282,17 @@ QWidget *TrbDetailPage::buildControl()
     cf->addRow(QStringLiteral("PA"), checkRow(numbered(QStringLiteral("%1"), 4), m_pa));
     cf->addRow(QStringLiteral("Chạy"), m_start = new QCheckBox(QStringLiteral("Start")));
     m_mode = new QComboBox;
-    m_mode->addItems({QStringLiteral("Normal"), QStringLiteral("Debug")});
+    m_mode->addItems({QStringLiteral("Normal"), QStringLiteral("Debug"), QStringLiteral("Calib")});
     cf->addRow(QStringLiteral("Chế độ"), m_mode);
+    m_adcMode = new QComboBox;
+    m_adcMode->addItems({QStringLiteral("Lấy mẫu liên tục có lọc"), QStringLiteral("Lấy mẫu trigger theo TR có lọc")});
+    cf->addRow(QStringLiteral("Chế độ ADC"), m_adcMode);
     m_mode->setToolTip(QStringLiteral("Chỉ một TRB được ở Debug: TRB Debug tự phát bản tin giám sát nên hai TRB Debug sẽ tranh bus."));
     // Debug không áp dụng cho "Tất cả TRB": không có mục Debug khi gửi broadcast.
     connect(m_target, &QComboBox::currentIndexChanged, this, [this](int index) {
         auto *model = qobject_cast<QStandardItemModel *>(m_mode->model());
         if (model) model->item(1)->setEnabled(index == 0);
-        if (index != 0) m_mode->setCurrentIndex(0);
+        if (index != 0 && m_mode->currentIndex() == 1) m_mode->setCurrentIndex(0);   // broadcast không đặt Debug (Normal và Calib thì được)
     });
     QCheckBox *once[2];
     cf->addRow(QStringLiteral(""), checkRow({QStringLiteral("Clear trip"), QStringLiteral("Beamsync")}, once));
@@ -523,7 +526,8 @@ void TrbDetailPage::sendControl()
     trbctl::ControlCmd c;
     for (int i = 0; i < 4; ++i) c.paMask |= m_pa[i]->isChecked() << i;
     c.start = m_start->isChecked();
-    c.debugMode = m_mode->currentIndex() == 1;
+    c.mode = trbctl::Mode(m_mode->currentIndex());
+    c.adc = trbctl::AdcMode(m_adcMode->currentIndex());
     c.clearTrip = m_clearTrip->isChecked();
     c.beamSync = m_beamSync->isChecked();
     using Check = services::TrbControl::Check;

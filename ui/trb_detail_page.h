@@ -47,7 +47,7 @@ private:
     const model::Thresholds *m_thresholds;
     int m_mb = 0, m_trb = 0;
 
-    QComboBox *m_mbBox, *m_trbBox, *m_target, *m_mode;
+    QComboBox *m_mbBox, *m_trbBox, *m_target, *m_mode, *m_adcMode;
     QList<StatusPill *> m_pills;
     StatusPill *m_debugPill;   // m_debugPill: TRB đang ở chế độ Debug (nếu có)
     QLabel *m_status;

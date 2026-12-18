@@ -82,7 +82,8 @@ QByteArray SimWorld::handle(const core::Frame &frame)
         c.clearTrip = frame.at(7) & 0x01;
         c.start = frame.at(7) & 0x02;
         c.beamSync = frame.at(7) & 0x04;
-        c.debugMode = frame.at(7) & 0x10;
+        c.mode = trbctl::Mode(frame.at(7) >> 4 & 0x03);
+        c.adc = trbctl::AdcMode(frame.at(7) >> 6 & 0x03);
         for (TrbModel *m : list) if (m->online()) m->applyControl(c);
         noteDebug();
         return {};

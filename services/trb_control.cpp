@@ -26,7 +26,7 @@ static int key(int mb, int trb) { return mb << 8 | trb; }
 
 TrbControl::Check TrbControl::check(int mb, int trb, const ControlCmd &c) const
 {
-    if (!c.debugMode) return Check::Ok;
+    if (!c.debug()) return Check::Ok;
     if (mb == kBroadcast || trb == kBroadcast) return Check::BroadcastDebug;
     if (m_debug && *m_debug != Device(mb, trb)) return Check::OtherInDebug;
     return Check::Ok;
@@ -45,7 +45,7 @@ TrbControl::Check TrbControl::sendControlSwitchDebug(int mb, int trb, const Cont
     if (r == Check::OtherInDebug && m_debug) {
         // Giữ nguyên PA/Start của TRB đang Debug, chỉ bỏ bit debug, rồi mới sang TRB mới.
         ControlCmd old = m_lastCmd.value(key(m_debug->first, m_debug->second));
-        old.debugMode = false;
+        old.mode = Mode::Normal;
         old.clearTrip = false;
         old.beamSync = false;
         sendControlUnchecked(m_debug->first, m_debug->second, old);
@@ -60,7 +60,7 @@ void TrbControl::sendControlUnchecked(int mb, int trb, const ControlCmd &c)
 {
     QStringList parts{QStringLiteral("PA=%1").arg(c.paMask & 0x0F, 4, 2, QLatin1Char('0')),
                       c.start ? QStringLiteral("Start") : QStringLiteral("Stop"),
-                      c.debugMode ? QStringLiteral("Debug") : QStringLiteral("Normal")};
+                      modeText(c.mode), adcModeText(c.adc)};
     if (c.clearTrip) parts << QStringLiteral("Clear trip");
     if (c.beamSync) parts << QStringLiteral("Beamsync");
     submit(proto::gwhdr::add(proto::gwhdr::kDevTrbControl, buildControl(mb, trb, c)), QStringLiteral("Điều khiển %1 [%2]").arg(target(mb, trb), parts.join(", ")),
@@ -73,10 +73,10 @@ void TrbControl::applyDebugState(int mb, int trb, const ControlCmd &c)
     if (mb == kBroadcast || trb == kBroadcast) {
         // Broadcast ghi đè chế độ của mọi TRB; chỉ Normal mới hợp lệ (Debug broadcast bị từ chối trước đó).
         m_lastCmd.clear();
-        if (!c.debugMode) m_debug.reset();
+        if (!c.debug()) m_debug.reset();
     } else {
         m_lastCmd.insert(key(mb, trb), c);
-        if (c.debugMode) m_debug = Device(mb, trb);
+        if (c.debug()) m_debug = Device(mb, trb);
         else if (m_debug && *m_debug == Device(mb, trb)) m_debug.reset();
     }
     if (before != m_debug) emit debugTrbChanged();
